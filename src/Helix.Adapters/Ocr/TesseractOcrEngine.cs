@@ -1,0 +1,100 @@
+using System.Runtime.InteropServices;
+using Helix;
+using Helix.Adapters.Contracts;
+using Helix.Adapters.Runtime;
+using SkiaSharp;
+using Tesseract;
+
+namespace Helix.Adapters.Ocr;
+
+internal sealed class TesseractOcrEngine : IOcrEngine
+{
+    private readonly string _tessDataPath;
+    private readonly string _language;
+    private readonly Lazy<TesseractEngine> _engine;
+    private readonly object _gate = new();
+    private bool _disposed;
+
+    public TesseractOcrEngine(HelixConfiguration config)
+    {
+        if (string.IsNullOrWhiteSpace(config.TessDataPath) || !Directory.Exists(config.TessDataPath))
+            throw new HelixException(HelixErrorKind.InvalidConfiguration, "Tesseract is enabled but the tessdata directory is missing.");
+        _tessDataPath = config.TessDataPath;
+        _language = string.IsNullOrWhiteSpace(config.TesseractLanguage) ? "eng" : config.TesseractLanguage;
+        _engine = new Lazy<TesseractEngine>(Load, LazyThreadSafetyMode.ExecutionAndPublication);
+    }
+
+    public string Name => "tesseract";
+
+    public OcrHypothesis Recognize(Raster image, OcrScript script, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = script;
+
+        var png = EncodePng(image);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            using var pix = Pix.LoadFromMemory(png);
+            using var page = _engine.Value.Process(pix);
+            using var iterator = page.GetIterator();
+            var tokens = new List<RecognizedToken>();
+            iterator.Begin();
+            do
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!iterator.TryGetBoundingBox(PageIteratorLevel.Word, out var rect))
+                    continue;
+                var text = iterator.GetText(PageIteratorLevel.Word);
+                if (string.IsNullOrWhiteSpace(text))
+                    continue;
+                tokens.Add(new RecognizedToken(
+                    text.Trim(),
+                    BoundingBox.FromEdges(rect.X1, rect.Y1, rect.X2, rect.Y2),
+                    iterator.GetConfidence(PageIteratorLevel.Word) / 100.0,
+                    "tesseract",
+                    _language));
+            } while (iterator.Next(PageIteratorLevel.Word));
+
+            return new OcrHypothesis("tesseract", "standard", [.. tokens], []);
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            if (_engine.IsValueCreated)
+                _engine.Value.Dispose();
+        }
+    }
+
+    private TesseractEngine Load()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new TesseractEngine(_tessDataPath, _language, EngineMode.Default);
+    }
+
+    private static byte[] EncodePng(Raster image)
+    {
+        var handle = GCHandle.Alloc(image.Data, GCHandleType.Pinned);
+        try
+        {
+            var info = new SKImageInfo(image.Width, image.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            using var bitmap = new SKBitmap();
+            if (!bitmap.InstallPixels(info, handle.AddrOfPinnedObject(), image.Stride))
+                throw new HelixException(HelixErrorKind.InternalFailure, "OCR raster could not be wrapped for Tesseract.");
+            using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100)
+                ?? throw new HelixException(HelixErrorKind.InternalFailure, "OCR raster could not be encoded for Tesseract.");
+            return encoded.ToArray();
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+}
