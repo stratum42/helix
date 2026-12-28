@@ -51,6 +51,8 @@ foreach (var page in result.Document.Pages)
 }
 ```
 
+Settings can be loaded from `helix.json` with `HelixConfiguration.Load` or `LoadAsync`. See [docs/configuration.md](docs/configuration.md). A program or CLI flag can override any loaded value.
+
 The primary vision endpoint is required when a page needs recognition or figure interpretation. Born-digital Word and PDF pages, and SVG pages with native text, do not call it unless figure interpretation is requested. A secondary endpoint is optional and is used only when the primary result looks uncertain. Each endpoint has its own image size and format settings.
 
 `ImageProfile` selects photograph or screenshot preprocessing. `Auto` classifies each page. `Languages` accepts BCP 47 codes for the 24 official EU languages. When omitted, Helix infers the language of each line from the bundled dictionaries.
@@ -63,6 +65,7 @@ Handwriting detection runs automatically. `ContainsHandwriting` forces the handw
 
 ```bash
 dotnet run --project src/Helix.Cli -- invoice.pdf
+dotnet run --project src/Helix.Cli -- invoice.pdf --config helix.json
 dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url https://vision.example.internal/v1 --vision-model document-vision --vision-key "$HELIX_VISION_KEY" --json
 ```
 
@@ -75,7 +78,7 @@ dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url htt
 - Runs PP-OCRv6 programmatic OCR, with PP-OCRv5 models for Greek and Bulgarian, and optional Tesseract
 - Fuses native, OCR, and vision hypotheses using documented preference rules
 
-See [docs/execution.md](docs/execution.md) for the execution model and [docs/vision-contract-v2.md](docs/vision-contract-v2.md) for the vision response contract.
+See [docs/execution.md](docs/execution.md) for the execution model, [docs/configuration.md](docs/configuration.md) for `helix.json`, and [docs/vision-contract-v2.md](docs/vision-contract-v2.md) for the vision response contract.
 
 Tesseract is optional. Enable it only when `TessDataPath` points at language data and the platform native runtime is available.
 

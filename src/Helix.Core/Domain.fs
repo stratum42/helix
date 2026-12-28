@@ -355,6 +355,12 @@ type HelixErrorKind =
     | DeadlineExceeded = 9
     | CircuitOpen = 10
 
+/// Typed failure raised by Helix. The message never contains document text or credentials.
+type HelixException(kind: HelixErrorKind, message: string, inner: Exception) =
+    inherit Exception(message, inner)
+    new(kind: HelixErrorKind, message: string) = HelixException(kind, message, null)
+    member _.Kind = kind
+
 [<CLIMutable>]
 type HelixError =
     { Kind: HelixErrorKind

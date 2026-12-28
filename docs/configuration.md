@@ -1,0 +1,110 @@
+# Helix configuration
+
+Helix reads library settings from one JSON file, `helix.json`. The file covers vision and embedding endpoints, security limits, OCR, languages, storage, resilience, and resource budgets. Copy [`helix.example.json`](../helix.example.json) and replace the placeholder hosts. Do not put live API keys in source control.
+
+`HelixConfiguration.Load` returns a [`CLIMutable`](https://learn.microsoft.com/dotnet/fsharp/language-reference/cli-mutable) record. After loading, a program can change any property. Extraction validates the configuration again, so an override that breaks a rule fails with `InvalidConfiguration`.
+
+## Load from C#
+
+```csharp
+using Helix;
+
+var config = HelixConfiguration.Load("helix.json");
+config.MaxDegreeOfParallelism = 2;
+config.PrimaryVision.Model = "document-vision-v2";
+
+var same = await HelixConfiguration.LoadAsync("helix.json", cancellationToken);
+```
+
+`Load` and `LoadAsync` also accept a readable stream. The stream is not disposed.
+
+```csharp
+await using var stream = File.OpenRead("helix.json");
+var config = await HelixConfiguration.LoadAsync(stream, cancellationToken);
+```
+
+Omitted properties keep the values from `HelixConfiguration.Default`. Nested objects start from their own defaults, then apply the properties that are present. `null` for `primaryVision`, `secondaryVision`, or `embeddings` disables that endpoint.
+
+## Load from F#
+
+```fsharp
+let config = HelixConfiguration.Load "helix.json"
+config.MaxDegreeOfParallelism <- 2
+```
+
+## Override order
+
+Later sources replace earlier ones:
+
+1. `HelixConfiguration.Default`
+2. Values present in `helix.json`
+3. Properties assigned by the caller after `Load`
+4. CLI flags, when using the sample CLI
+
+The CLI accepts `--config helix.json`. Flags such as `--vision-url`, `--parallel`, and `--languages` override the file. `--vision-key` overrides a key loaded from the file. If the primary vision key is still empty, the CLI reads `HELIX_VISION_KEY`.
+
+## API keys
+
+Each endpoint accepts either an inline `apiKey` or `apiKeyEnvironmentVariable`, not both.
+
+```json
+{
+  "primaryVision": {
+    "baseUrl": "https://vision.example.internal/v1",
+    "apiKeyEnvironmentVariable": "HELIX_VISION_KEY",
+    "model": "document-vision"
+  }
+}
+```
+
+When `apiKeyEnvironmentVariable` is set, Helix reads that environment variable and stores the value in `ApiKey`. The variable name remains on the configuration. A missing or empty variable is `InvalidConfiguration`. Error messages name the variable and never include the secret.
+
+A program can also set `ApiKey` or `ApiKeyEnvironmentVariable` on the record. At extraction time an explicit `ApiKey` wins. If `ApiKey` is empty, Helix reads `ApiKeyEnvironmentVariable`.
+
+Keys are not written to telemetry, traces, or configuration error messages. Endpoint URLs must not contain user information.
+
+## Validation
+
+Loading rejects:
+
+- Files larger than 1 MiB (`HelixConfiguration.MaxFileBytes`)
+- Invalid JSON, a non-object root, unknown properties, and duplicate properties
+- Values of the wrong JSON type
+- Base URLs that are not absolute HTTP or HTTPS
+- Embedding dimensions other than 256, 512, 768, 1024, 1536, or 2048
+- Token budgets outside 1–8192 and batch sizes outside 1–256
+- Non-positive timeouts, disk quotas, memory budgets, and retry delays
+- Retry limits outside 0–10 and parallelism outside 1–256
+
+Failures throw `HelixException` with `Kind = InvalidConfiguration`. Messages name the property or rule. They do not include API keys or raw JSON values.
+
+`trace` and `inferenceTelemetry` are callbacks. Set them in code after loading. They are not valid JSON properties.
+
+## Time spans
+
+Durations use the invariant TimeSpan form: `00:01:00` for one minute, `00:00:00.2000000` for 200 milliseconds, and `7.00:00:00` for seven days. `resilience.extractionDeadline` may be `null`.
+
+## File layout
+
+| JSON property | Configuration member |
+| --- | --- |
+| `primaryVision` / `secondaryVision` | `PrimaryVision` / `SecondaryVision` |
+| `embeddings` | `Embeddings` |
+| `storage` | `Storage` |
+| `resilience` | `Resilience` |
+| `limits` | `Limits` |
+| `rasterizationDpi`, `maxPagePixels`, `maxPages` | Page raster and size limits |
+| `programmaticOcrEnabled`, `tesseractEnabled`, `tessDataPath`, `tesseractLanguage` | OCR |
+| `languages`, `additionalVocabulary` | Language selection |
+| `maxDegreeOfParallelism`, `maxMemoryBytes` | CPU and memory budgets |
+| `generateLexemes`, `generateTrigrams` | Local retrieval records |
+| `imageProfile`, `interpretFigures`, `detectHandwriting`, `inkColors` | Image and handwriting options |
+
+Property names are camelCase. Matching is case-insensitive. Comments and trailing commas are not allowed.
+
+## CLI
+
+```bash
+dotnet run --project src/Helix.Cli -- invoice.pdf --config helix.json
+dotnet run --project src/Helix.Cli -- invoice.pdf --config helix.json --parallel 2 --vision-model document-vision-v2
+```
