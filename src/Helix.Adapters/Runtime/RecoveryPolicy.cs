@@ -55,6 +55,7 @@ public static class RecoveryPolicy
         new(typeof(InvalidOperationException), _ => HelixErrorKind.ContentDisarmRejection),
         new(typeof(IndexOutOfRangeException), _ => HelixErrorKind.ContentDisarmRejection),
         new(typeof(FormatException), _ => HelixErrorKind.ContentDisarmRejection),
-        new(typeof(IOException), _ => HelixErrorKind.InternalFailure)
+        new(typeof(IOException), _ => HelixErrorKind.StorageFailure),
+        new(typeof(UnauthorizedAccessException), _ => HelixErrorKind.StorageFailure)
     ];
 }

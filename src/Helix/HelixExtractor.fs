@@ -23,8 +23,8 @@ module private ExtractorSupport =
             | :? HelixException as ex -> return failure ex.Kind ex.Message
             | :? OperationCanceledException -> return failure HelixErrorKind.Canceled "The extraction was canceled."
             | :? ArgumentException as ex -> return failure HelixErrorKind.InvalidConfiguration ex.Message
-            | :? IOException as ex -> return failure HelixErrorKind.InternalFailure ex.Message
-            | :? UnauthorizedAccessException as ex -> return failure HelixErrorKind.InternalFailure ex.Message
+            | :? IOException as ex -> return failure HelixErrorKind.StorageFailure ex.Message
+            | :? UnauthorizedAccessException as ex -> return failure HelixErrorKind.StorageFailure ex.Message
             | :? System.Xml.XmlException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
             | :? InvalidOperationException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
             | :? IndexOutOfRangeException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message

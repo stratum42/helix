@@ -63,8 +63,13 @@ internal static class Program
         if (replay is not null)
         {
             var data = await File.ReadAllBytesAsync(replay);
-            var target = Path.GetFileName(replay).Split('-')[0];
-            await Execute(target, data, new Random(seed), server, lexicon, output);
+            var name = Path.GetFileNameWithoutExtension(replay);
+            var target = name.Split('-')[0];
+            var caseSeed = seed;
+            var dash = name.LastIndexOf('-');
+            if (dash >= 0 && int.TryParse(name[(dash + 1)..], out var index))
+                caseSeed = unchecked(seed + index * 7919);
+            await Execute(target, data, new Random(caseSeed), server, lexicon, output);
             Console.WriteLine("Replay completed.");
             return 0;
         }

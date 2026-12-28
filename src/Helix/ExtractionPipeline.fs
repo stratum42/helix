@@ -1012,6 +1012,8 @@ module Pipeline =
                         | :? InvalidOperationException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
                         | :? IndexOutOfRangeException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
                         | :? FormatException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
+                        | :? System.IO.IOException as error -> HelixErrorKind.StorageFailure, error.Message
+                        | :? System.UnauthorizedAccessException as error -> HelixErrorKind.StorageFailure, error.Message
                         | error -> HelixErrorKind.InternalFailure, error.Message
                     let saved = if obj.ReferenceEquals(store, null) then [||] else store.Serialize()
                     outcome <-

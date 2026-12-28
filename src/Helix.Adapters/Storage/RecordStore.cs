@@ -224,11 +224,32 @@ public sealed class RecordStore : IAsyncDisposable
     public async Task DeleteStoreAsync()
     {
         await DisposeAsync().ConfigureAwait(false);
-        await Task.Run(() =>
+        // ZoneTree can finish a background write after dispose. Retry the delete
+        // instead of failing an extraction whose result is already committed.
+        for (var attempt = 1; attempt <= 8; attempt++)
         {
-            if (Directory.Exists(DirectoryPath))
-                Directory.Delete(DirectoryPath, recursive: true);
-        }).ConfigureAwait(false);
+            var deleted = await Task.Run(() =>
+            {
+                if (!Directory.Exists(DirectoryPath))
+                    return true;
+                try
+                {
+                    Directory.Delete(DirectoryPath, recursive: true);
+                    return true;
+                }
+                catch (IOException) when (attempt < 8)
+                {
+                    return false;
+                }
+                catch (UnauthorizedAccessException) when (attempt < 8)
+                {
+                    return false;
+                }
+            }).ConfigureAwait(false);
+            if (deleted)
+                return;
+            await Task.Delay(TimeSpan.FromMilliseconds(15 * attempt)).ConfigureAwait(false);
+        }
     }
 
     public async ValueTask DisposeAsync()
