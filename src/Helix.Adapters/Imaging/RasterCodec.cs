@@ -149,10 +149,10 @@ public static class RasterCodec
                     var upper = p00 + (p01 - p00) * wx;
                     var lower = p10 + (p11 - p10) * wx;
                     var value = upper + (lower - upper) * wy + System.Runtime.Intrinsics.Vector128.Create(0.5f);
-                    row[x * 4] = (byte)value.GetElement(0);
-                    row[x * 4 + 1] = (byte)value.GetElement(1);
-                    row[x * 4 + 2] = (byte)value.GetElement(2);
-                    row[x * 4 + 3] = (byte)value.GetElement(3);
+                    row[x * 4] = (byte)value[0];
+                    row[x * 4 + 1] = (byte)value[1];
+                    row[x * 4 + 2] = (byte)value[2];
+                    row[x * 4 + 3] = (byte)value[3];
                 }
             }
         });

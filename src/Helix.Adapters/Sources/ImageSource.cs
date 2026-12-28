@@ -127,6 +127,114 @@ public static class ImageSource
     }
 }
 
+
+internal sealed class RasterDocumentSource(
+    byte[] data,
+    DetectedFormat format,
+    ImageHeader header,
+    ExecutionRuntime runtime) : IDocumentSource
+{
+    private readonly PageDescriptor[] _pages = [new PageDescriptor(0, 1, header.Width, header.Height)];
+
+    public DocumentKind Kind => FormatSignatures.ToKind(format) ?? DocumentKind.Jpeg;
+    public string Format => FormatSignatures.Name(format);
+    public IReadOnlyList<PageDescriptor> Pages => _pages;
+
+    public SourcePage LoadPage(int index, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Ensure(index);
+        return new SourcePage(_pages[0], [], RecognitionMode.Full, []);
+    }
+
+    public RenderedPage RenderPage(int index, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Ensure(index);
+        var raster = JpegPngDecoder.Decode(data, format, runtime.Buffers, runtime.Kernels, runtime, cancellationToken);
+        return new RenderedPage(raster, Transform.Identity);
+    }
+
+    public void Dispose() { }
+
+    private static void Ensure(int index)
+    {
+        if (index != 0)
+            throw new HelixException(HelixErrorKind.UnsupportedFormat, "Page index is out of range.");
+    }
+}
+
+internal sealed class TiffDocumentSource(
+    byte[] data,
+    IReadOnlyList<TiffPageHeader> pages,
+    ExecutionRuntime runtime) : IDocumentSource
+{
+    public DocumentKind Kind => DocumentKind.Tiff;
+    public string Format => "tiff";
+    public IReadOnlyList<PageDescriptor> Pages { get; } = pages
+        .Select((page, index) =>
+        {
+            var (width, height) = Orientation.OrientedSize(page.Width, page.Height, page.Orientation);
+            return new PageDescriptor(index, index + 1, width, height);
+        })
+        .ToArray();
+
+    public SourcePage LoadPage(int index, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Ensure(index);
+        return new SourcePage(Pages[index], [], RecognitionMode.Full, []);
+    }
+
+    public RenderedPage RenderPage(int index, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Ensure(index);
+        var raster = TiffDecoder.DecodePage(data, index, runtime.Buffers, runtime.Kernels, runtime, cancellationToken);
+        return new RenderedPage(raster, Transform.Identity);
+    }
+
+    public void Dispose() { }
+
+    private void Ensure(int index)
+    {
+        if ((uint)index >= (uint)pages.Count)
+            throw new HelixException(HelixErrorKind.UnsupportedFormat, "Page index is out of range.");
+    }
+}
+
+internal sealed class SvgDocumentSource(
+    SvgPageContent content,
+    HelixConfiguration config,
+    SecurityBudget budget,
+    ExecutionRuntime runtime) : IDocumentSource
+{
+    public DocumentKind Kind => DocumentKind.Svg;
+    public string Format => "svg";
+    public IReadOnlyList<PageDescriptor> Pages { get; } =
+        [new PageDescriptor(0, 1, content.ViewportWidth, content.ViewportHeight)];
+
+    public SourcePage LoadPage(int index, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (index != 0)
+            throw new HelixException(HelixErrorKind.UnsupportedFormat, "Page index is out of range.");
+        return new SourcePage(Pages[0], content.Native, content.Recognition, content.RecognitionRegions);
+    }
+
+    public RenderedPage RenderPage(int index, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (index != 0)
+            throw new HelixException(HelixErrorKind.UnsupportedFormat, "Page index is out of range.");
+        var raster = SvgDecoder.Render(content, config, budget, runtime.Buffers, runtime.Kernels, runtime, cancellationToken);
+        var toPage = Transform.Scale(content.ViewportWidth / raster.Width, content.ViewportHeight / raster.Height);
+        return new RenderedPage(raster, toPage);
+    }
+
+    public void Dispose() { }
+}
+
 internal sealed class SuppliedImageSource(
     IReadOnlyList<IDocumentSource> sources,
     IReadOnlyList<PageDescriptor> pages) : IDocumentSource
