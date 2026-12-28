@@ -13,11 +13,11 @@ internal sealed class VectorKernels128 : ScalarKernels
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<uint> LoadPixels(ReadOnlySpan<byte> source, int pixel) =>
-        Vector128.Create(MemoryMarshal.Cast<byte, uint>(source.Slice(pixel * 4, PixelsPerVector)));
+        Vector128.Create(MemoryMarshal.Cast<byte, uint>(source.Slice(pixel * 4, PixelsPerVector * 4)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void StorePixels(Span<byte> destination, int pixel, Vector128<uint> value) =>
-        value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector)));
+        value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector * 4)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static unsafe void StoreBytes(Span<byte> destination, int offset, Vector128<uint> value)
@@ -249,11 +249,11 @@ internal sealed class VectorKernels256 : ScalarKernels
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<uint> LoadPixels(ReadOnlySpan<byte> source, int pixel) =>
-        Vector256.Create(MemoryMarshal.Cast<byte, uint>(source.Slice(pixel * 4, PixelsPerVector)));
+        Vector256.Create(MemoryMarshal.Cast<byte, uint>(source.Slice(pixel * 4, PixelsPerVector * 4)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void StorePixels(Span<byte> destination, int pixel, Vector256<uint> value) =>
-        value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector)));
+        value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector * 4)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static unsafe void StoreBytes(Span<byte> destination, int offset, Vector256<uint> value)
@@ -485,11 +485,11 @@ internal sealed class VectorKernels512 : ScalarKernels
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<uint> LoadPixels(ReadOnlySpan<byte> source, int pixel) =>
-        Vector512.Create(MemoryMarshal.Cast<byte, uint>(source.Slice(pixel * 4, PixelsPerVector)));
+        Vector512.Create(MemoryMarshal.Cast<byte, uint>(source.Slice(pixel * 4, PixelsPerVector * 4)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void StorePixels(Span<byte> destination, int pixel, Vector512<uint> value) =>
-        value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector)));
+        value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector * 4)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static unsafe void StoreBytes(Span<byte> destination, int offset, Vector512<uint> value)
