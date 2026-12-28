@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
@@ -18,10 +19,17 @@
     <PackageReference Include="PdfPig.Rendering.Skia" Version="0.1.16.8" />
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="3.0.0" />
     <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Small" Version="1.0.0" />
+    <PackageReference Include="Sdcb.SimdPaddleOCR.Models.CyrillicV5" Version="1.0.1" />
+    <PackageReference Include="Sdcb.SimdPaddleOCR.Models.GreekV5" Version="1.0.1" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+    <PackageReference Include="Svg.Skia" Version="6.0.0" />
     <PackageReference Include="Tabula" Version="1.0.1" />
     <PackageReference Include="Tesseract.CrossPlatform" Version="5.5.2.200" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Helix.Core\Helix.Core.fsproj" />
   </ItemGroup>
 
 </Project>

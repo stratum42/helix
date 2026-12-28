@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Helix.Adapters/Helix.Adapters.csproj" />
     <Project Path="src/Helix.Cli/Helix.Cli.csproj" />
+    <Project Path="src/Helix.Core/Helix.Core.fsproj" />
     <Project Path="src/Helix/Helix.fsproj" />
   </Folder>
   <Folder Name="/tests/">
