@@ -24,7 +24,7 @@ internal static class OcrLanguageRouting
     {
         var languages = config.Languages;
         if (languages is null || languages.Length == 0)
-            return [OcrScript.Latin, OcrScript.Greek, OcrScript.Cyrillic];
+            return [OcrScript.Latin];
 
         var scripts = new HashSet<OcrScript>();
         foreach (var code in languages)

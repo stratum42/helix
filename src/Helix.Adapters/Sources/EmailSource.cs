@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Helix;
 using Helix.Adapters.Contracts;
+using Helix.Adapters.Language;
 using Helix.Adapters.Runtime;
 
 namespace Helix.Adapters.Sources;
@@ -63,8 +64,6 @@ internal sealed class EmailDocumentSource(IReadOnlyList<ExtractedPage> pages) : 
 
 internal static class EmailParser
 {
-    private static readonly Regex Quote = new(@"^\s*(>|on .+ wrote:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex Forward = new(@"forwarded message|original message", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public static IReadOnlyList<ExtractedPage> Parse(byte[] data, CancellationToken cancellationToken)
     {
@@ -137,8 +136,8 @@ internal static class EmailParser
         foreach (var raw in body.Replace("\r\n", "\n").Split('\n'))
         {
             var line = raw.TrimEnd();
-            var nextRole = Forward.IsMatch(line) ? MessageRole.Forwarded : Quote.IsMatch(line) ? MessageRole.Quoted : role;
-            if (nextRole != role && (Forward.IsMatch(line) || Quote.IsMatch(line)))
+            var nextRole = EmailMarkers.IsForward(line) ? MessageRole.Forwarded : EmailMarkers.IsQuote(line) ? MessageRole.Quoted : role;
+            if (nextRole != role && (EmailMarkers.IsForward(line) || EmailMarkers.IsQuote(line)))
             {
                 if (lines.Count > 0)
                 {

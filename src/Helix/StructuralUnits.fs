@@ -92,13 +92,18 @@ module StructuralUnits =
         builder.ToString()
 
     let private lineText (block: Block) =
-        let direct = textOf block.Text
-        if direct.Length > 0 then direct
-        elif Geometry.isNull block.TextContent || isNull block.TextContent.Lines then ""
-        else
+        if not (Geometry.isNull block.TextContent) && not (isNull block.TextContent.Lines) && block.TextContent.Lines.Length > 1 then
             block.TextContent.Lines
             |> Array.choose (fun line -> if Geometry.isNull line then None else Some(textOf line.Text))
             |> joinParts
+        else
+            let direct = textOf block.Text
+            if direct.Length > 0 then direct
+            elif Geometry.isNull block.TextContent || isNull block.TextContent.Lines then ""
+            else
+                block.TextContent.Lines
+                |> Array.choose (fun line -> if Geometry.isNull line then None else Some(textOf line.Text))
+                |> joinParts
 
     let private pictureText (block: Block) =
         let interpretation = textOf block.Interpretation

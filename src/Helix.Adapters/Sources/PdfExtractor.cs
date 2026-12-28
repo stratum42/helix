@@ -104,6 +104,7 @@ internal sealed class PdfExtractor
             extracted.Blocks.Add(diagram);
 
         Order(extracted);
+        GroupLists(extracted);
         var textLength = extracted.Blocks.Where(b => b.Kind == "text" && b.Type != ElementType.Form && b.Type != ElementType.Annotation).Sum(b => b.Text.Length);
         extracted.Recognition = textLength < Math.Max(1, _config.MinimumNativeTextLength)
             ? RecognitionMode.Full
@@ -644,6 +645,43 @@ internal sealed class PdfExtractor
             0,
             diagram: new DiagramContent { Nodes = nodes, Edges = [] },
             confidence: 0.4);
+    }
+
+    private static void GroupLists(ExtractedPage page)
+    {
+        var grouped = new List<Block>();
+        var index = 0;
+        while (index < page.Blocks.Count)
+        {
+            if (page.Blocks[index].Type != ElementType.ListItem)
+            {
+                grouped.Add(page.Blocks[index]);
+                index++;
+                continue;
+            }
+
+            var items = new List<Block>();
+            while (index < page.Blocks.Count && page.Blocks[index].Type == ElementType.ListItem)
+            {
+                items.Add(page.Blocks[index]);
+                index++;
+            }
+
+            var ordered = Helix.Adapters.Language.ListMarkers.IsOrdered(items[0].Text);
+            var bounds = items.Select(item => item.Bounds).Aggregate((left, right) => left.Union(right));
+            grouped.Add(NativeBlocks.Create(
+                "",
+                "",
+                ordered ? ElementType.OrderedList : ElementType.UnorderedList,
+                string.Join("\n", items.Select(item => item.Text)),
+                bounds,
+                NativeBlocks.Source("native-pdf"),
+                0,
+                children: items.ToArray()));
+        }
+
+        page.Blocks.Clear();
+        page.Blocks.AddRange(grouped);
     }
 
     private void Order(ExtractedPage page)

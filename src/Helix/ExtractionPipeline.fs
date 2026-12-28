@@ -344,9 +344,10 @@ module Pipeline =
                 let localHandwriting =
                     task {
                         let! hypotheses = ocrTask
+                        let tokens = hypotheses |> Array.collect (fun hypothesis -> array hypothesis.Tokens)
                         let primaryOcr =
-                            if hypotheses.Length = 0 then [||]
-                            else Layout.fromTokens (array hypotheses[0].Tokens) [||] [||] (array hypotheses[0].Preprocessing)
+                            if tokens.Length = 0 then [||]
+                            else Layout.fromTokens tokens [||] [||] (if hypotheses.Length = 0 then [||] else array hypotheses[0].Preprocessing)
                         let! regions = detectHandwriting runtime services config page prepared.Color primaryOcr
                         let merged = mergeRegions regions
                         let! blocks =
@@ -433,7 +434,8 @@ module Pipeline =
                                 try
                                     let! response =
                                         callVision runtime services.Secondary.Value config.SecondaryVision page prepared.Color
-                                            VisionRequestKind.Transcription config.Languages
+                                            (if config.ContainsHandwriting then VisionRequestKind.Handwriting else VisionRequestKind.Transcription)
+                                            config.Languages
                                     return array response.Blocks
                                 with
                                 | :? OperationCanceledException when runtime.Token.IsCancellationRequested ->
@@ -604,7 +606,7 @@ module Pipeline =
                                                 task {
                                                     let! hypotheses =
                                                         runOcr runtime services config page image "embedded-image" [| "embedded-image" |] ImageProfile.Screenshot
-                                                    let tokens = if hypotheses.Length = 0 then [||] else array hypotheses[0].Tokens
+                                                    let tokens = hypotheses |> Array.collect (fun hypothesis -> array hypothesis.Tokens)
                                                     let local = Layout.fromTokens tokens [||] [||] [| "embedded-image" |]
                                                     let! regions = detectHandwriting runtime services config page image local
                                                     let! handwriting =
@@ -744,7 +746,6 @@ module Pipeline =
                       ActiveCpuWorkers = 0 })
             let services = new Services(config, inference, context.Store, cancellationToken)
             let mutable source: IDocumentSource = Unchecked.defaultof<_>
-            let mutable store: Checkpoint.Store = Unchecked.defaultof<_>
             let mutable outcome: HelixResult = Unchecked.defaultof<_>
             try
                 try
@@ -789,8 +790,6 @@ module Pipeline =
                     for descriptor in source.Pages do
                         let! _ = journal.RestoreAsync(descriptor.Number, runtime.Token)
                         ()
-                    store <- Checkpoint.Store(fingerprint, [||])
-                    let checkpoints = store
                     let document = source
                     let preprocessor = ImagePreprocessor(config, runtime)
                     let pipeline = PipelineStages<PageWork>(runtime, (fun work -> work.Dispose()))
@@ -1067,10 +1066,9 @@ module Pipeline =
                         | :? System.IO.IOException as error -> HelixErrorKind.StorageFailure, error.Message
                         | :? System.UnauthorizedAccessException as error -> HelixErrorKind.StorageFailure, error.Message
                         | error -> HelixErrorKind.InternalFailure, error.Message
-                    let saved = if obj.ReferenceEquals(store, null) then [||] else store.Serialize()
                     outcome <-
                         { Document = Unchecked.defaultof<HelixDocument>
-                          Error = { Kind = kind; Message = message; Checkpoint = saved; RecoveryId = "" } }
+                          Error = { Kind = kind; Message = message; Checkpoint = [||]; RecoveryId = "" } }
             finally
                 if not (obj.ReferenceEquals(source, null)) then source.Dispose()
                 (services :> IDisposable).Dispose()

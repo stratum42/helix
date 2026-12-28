@@ -21,16 +21,6 @@ module Conversation =
     let private dateNames =
         set [ "date"; "sent"; "datum"; "fecha"; "data"; "gesendet"; "envoyé"; "inviato"; "enviado"; "verzonden"; "wysłano" ]
 
-    let private quotePattern =
-        Regex(
-            @"^\s*(>|on .+ wrote:|le .+ a écrit\s*:|am .+ schrieb.+:|el .+ escribió\s*:|il .+ ha scritto\s*:)",
-            RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant ||| RegexOptions.Compiled)
-
-    let private forwardPattern =
-        Regex(
-            @"^\s*(-{2,}\s*(forwarded message|original message|begin forwarded message|message transféré|weitergeleitete nachricht|mensaje reenviado)\s*-{2,}|forwarded message|message transféré|weitergeleitete nachricht)",
-            RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant ||| RegexOptions.Compiled)
-
     let private timePattern =
         Regex(@"^\s*(\d{1,2}:\d{2}(\s*[AP]M)?|\d{1,2}[./-]\d{1,2}([./-]\d{2,4})?)\s*$", RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant ||| RegexOptions.Compiled)
 
@@ -94,8 +84,8 @@ module Conversation =
         else None
 
     let private isHeader (text: string) = headerPattern.IsMatch text
-    let private isQuote (text: string) = quotePattern.IsMatch text || text.TrimStart().StartsWith(">", StringComparison.Ordinal)
-    let private isForward (text: string) = forwardPattern.IsMatch text
+    let private isQuote (text: string) = Helix.Adapters.Language.EmailMarkers.IsQuote text
+    let private isForward (text: string) = Helix.Adapters.Language.EmailMarkers.IsForward text
     let private isTime (text: string) = timePattern.IsMatch text
 
     let private looksLikeEmail (blocks: Block[]) =

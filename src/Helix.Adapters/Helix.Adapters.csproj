@@ -15,11 +15,7 @@
   <ItemGroup>
     <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
-    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageReference Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
-    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
-    <PackageReference Include="OfficeIMO.Word" Version="4.1.0" />
-    <PackageReference Include="OpenAI" Version="2.15.0" />
     <PackageReference Include="OpenCvSharp5" Version="5.1.0.20261220" />
     <PackageReference Include="OpenCvSharp5.official.runtime.linux-arm64.slim" Version="5.1.0.20261220" />
     <PackageReference Include="OpenCvSharp5.official.runtime.linux-x64.slim" Version="5.1.0.20261220" />

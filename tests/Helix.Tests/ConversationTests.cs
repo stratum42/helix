@@ -102,6 +102,25 @@ public class ConversationTests
     }
 
     [Fact]
+    public async Task French_email_reply_is_a_quoted_message()
+    {
+        var eml = """
+            From: alex@example.com
+            Subject: Audience
+            Content-Type: text/plain; charset=utf-8
+
+            Merci pour le projet.
+            Le lundi, sam@example.com a écrit :
+            > Le projet est prêt.
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(eml.Replace("\n", "\r\n")));
+        var result = await new HelixExtractor().ExtractAsync(stream, HelixConfiguration.Default);
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var messages = result.Document.Pages.SelectMany(page => page.Blocks).Where(block => block.Type == ElementType.Message).ToArray();
+        Assert.Contains(messages, message => message.Message.Role == MessageRole.Quoted && message.Message.Body.Contains("Le projet est prêt.", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Html_email_drops_script_text()
     {
         var eml = """

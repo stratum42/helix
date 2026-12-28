@@ -141,4 +141,40 @@ public class ImageTests
         Assert.False(mismatch.Succeeded);
         Assert.Equal(HelixErrorKind.InvalidConfiguration, mismatch.Error.Kind);
     }
+
+    [Fact]
+    public async Task ResumeAsync_reuses_completed_pages_from_the_recovery_store()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "helix-resume-" + Guid.NewGuid().ToString("N"));
+        using var server = new FakeVisionServer();
+        var config = HelixConfiguration.Default;
+        config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
+        config.MaxDegreeOfParallelism = 1;
+        config.PrimaryVision = server.Endpoint();
+        config.Storage = new StorageSettings
+        {
+            Directory = directory,
+            MaxDiskBytes = 512L * 1024L * 1024L,
+            RetainAfterSuccess = false,
+            RetentionPeriod = TimeSpan.FromDays(1)
+        };
+        server.BeforeResponse = (number, _) =>
+        {
+            server.Fail = number == 2;
+            return Task.CompletedTask;
+        };
+        var tiff = ImageFixtures.Tiff(pages: 2);
+        var first = await new HelixExtractor().ExtractAsync(new MemoryStream(tiff), config);
+        Assert.False(first.Succeeded);
+        Assert.False(string.IsNullOrWhiteSpace(first.Error.RecoveryId));
+
+        server.BeforeResponse = null;
+        server.Fail = false;
+        var before = server.Requests;
+        var resumed = await new HelixExtractor().ResumeAsync(first.Error.RecoveryId, config);
+        Assert.True(resumed.Succeeded, resumed.Error?.Message);
+        Assert.Equal(2, resumed.Document.Pages.Length);
+        Assert.Equal(before + 1, server.Requests);
+    }
 }

@@ -2,7 +2,6 @@ namespace Helix.Processing
 
 open System
 open System.Collections.Generic
-open System.Collections.Frozen
 open Helix
 
 module Fusion =

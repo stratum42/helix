@@ -776,7 +776,7 @@ internal sealed class WordExtractor
         var left = Twips(indent?.Left?.Value) - Twips(indent?.Hanging?.Value) + Twips(indent?.FirstLine?.Value);
         if (left <= 1)
             return (0, 0);
-        return (left, Math.Max(1, (int)Math.Round(left / 36.0)));
+        return (left, Math.Max(1, (int)Math.Round(left / 18.0)));
     }
 
     private string WithListLabel(Paragraph paragraph, string text)

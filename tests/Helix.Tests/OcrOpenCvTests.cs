@@ -92,6 +92,23 @@ public class OcrOpenCvTests
     }
 
     [Fact]
+    public async Task Default_ocr_path_reads_a_text_image()
+    {
+        using var server = new FakeVisionServer
+        {
+            Content = """{"contract":"helix.vision.v2","modelVersion":"fake-1","blocks":[{"type":"paragraph","text":"HELIX","confidence":0.4,"box":[0.05,0.05,0.9,0.4]}]}"""
+        };
+        var config = HelixConfiguration.Default;
+        config.Languages = ["en"];
+        config.PrimaryVision = server.Endpoint();
+        var pages = new[] { new PageImage { PageNumber = 1, Bytes = FixtureFactory.TextPng("HELIX"), MediaType = "image/png" } };
+        var result = await new HelixExtractor().ExtractAsync(pages, config);
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var text = string.Join(" ", result.Document.Pages.SelectMany(page => page.Blocks).Select(block => block.Text));
+        Assert.Contains("HELIX", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void OpenCv_preprocessing_records_contrast_steps_on_a_screenshot()
     {
         var config = HelixConfiguration.Default;

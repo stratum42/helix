@@ -9,5 +9,6 @@
     <Project Path="tests/Helix.Fuzz/Helix.Fuzz.csproj" />
     <Project Path="tests/Helix.Tests/Helix.Tests.csproj" />
     <Project Path="tests/Helix.Adapters.Tests/Helix.Adapters.Tests.csproj" />
+    <Project Path="tests/Helix.Bench/Helix.Bench.csproj" />
   </Folder>
 </Solution>

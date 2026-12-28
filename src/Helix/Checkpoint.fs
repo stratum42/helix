@@ -62,27 +62,6 @@ module Checkpoint =
         hash.AppendData(Text.Encoding.UTF8.GetBytes settings)
         Convert.ToHexString(hash.GetHashAndReset())
 
-    type Store(fingerprint: string, initial: Page[]) =
-        let gate = obj ()
-        let pages = Collections.Generic.SortedDictionary<int, Page>()
-        do for page in initial do pages[page.Number] <- page
-
-        member _.TryGet(number: int) =
-            lock gate (fun () ->
-                match pages.TryGetValue number with
-                | true, page -> ValueSome page
-                | _ -> ValueNone)
-
-        member _.Save(page: Page) = lock gate (fun () -> pages[page.Number] <- page)
-
-        member _.Serialize() : byte[] =
-            lock gate (fun () ->
-                if pages.Count = 0 then [||]
-                else
-                    JsonSerializer.SerializeToUtf8Bytes(
-                        { Version = 2; Fingerprint = fingerprint; Pages = pages.Values |> Seq.toArray },
-                        options))
-
     let serializeFromStore (records: Helix.Adapters.Storage.RecordStore) (fingerprint: string) : System.Threading.Tasks.Task<byte[]> =
         task {
             let pages = ResizeArray<Page>()

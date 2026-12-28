@@ -10,7 +10,7 @@ open Helix.Adapters.Runtime
 open Helix.Adapters.Storage
 open Helix.Processing
 
-/// Result of a stored extraction. On success, <see cref="Extraction"/> reads committed records from disk.
+/// Result of a stored extraction. On success, Extraction reads committed records from disk. Succeeded is true only when Error is null and Extraction is present.
 [<CLIMutable>]
 type HelixStoredResult =
     { Extraction: HelixExtraction
@@ -196,26 +196,32 @@ type HelixExtractor() =
         throwIfDisposed ()
         inference.GetHealth()
 
+    /// Extracts a document from a stream and returns the assembled result.
     member _.ExtractAsync(stream: Stream, config: HelixConfiguration) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.stream inference stream config null CancellationToken.None
 
+    /// Extracts a document from a stream and returns the assembled result.
     member _.ExtractAsync(stream: Stream, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.stream inference stream config null cancellationToken
 
+    /// Extracts a document from a file path and returns the assembled result.
     member _.ExtractAsync(path: string, config: HelixConfiguration) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.path inference path config null CancellationToken.None
 
+    /// Extracts a document from a file path and returns the assembled result.
     member _.ExtractAsync(path: string, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.path inference path config null cancellationToken
 
+    /// Extracts a document from caller-supplied page images and returns the assembled result.
     member _.ExtractAsync(pages: PageImage[], config: HelixConfiguration) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.pages inference pages config null CancellationToken.None
 
+    /// Extracts a document from caller-supplied page images and returns the assembled result.
     member _.ExtractAsync(pages: PageImage[], config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.pages inference pages config null cancellationToken
@@ -229,34 +235,52 @@ type HelixExtractor() =
         throwIfDisposed ()
         ExtractorSupport.storedStream inference stream config cancellationToken
 
+    /// Extracts a document from a file path and leaves the records in the invocation store.
     member _.ExtractStoredAsync(path: string, config: HelixConfiguration) : Task<HelixStoredResult> =
         throwIfDisposed ()
         ExtractorSupport.storedPath inference path config CancellationToken.None
 
+    /// Extracts a document from a file path and leaves the records in the invocation store.
     member _.ExtractStoredAsync(path: string, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixStoredResult> =
         throwIfDisposed ()
         ExtractorSupport.storedPath inference path config cancellationToken
 
+    /// Extracts a document from caller-supplied page images and leaves the records in the invocation store.
     member _.ExtractStoredAsync(pages: PageImage[], config: HelixConfiguration) : Task<HelixStoredResult> =
         throwIfDisposed ()
         ExtractorSupport.storedPages inference pages config CancellationToken.None
 
+    /// Extracts a document from caller-supplied page images and leaves the records in the invocation store.
     member _.ExtractStoredAsync(pages: PageImage[], config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixStoredResult> =
         throwIfDisposed ()
         ExtractorSupport.storedPages inference pages config cancellationToken
 
+    /// Continues an extraction from a caller-held checkpoint. Completed pages are reused.
     member _.ExtractResumableAsync(stream: Stream, config: HelixConfiguration, checkpoint: byte[]) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.stream inference stream config checkpoint CancellationToken.None
 
+    /// Continues an extraction from a caller-held checkpoint. Completed pages are reused.
     member _.ExtractResumableAsync(stream: Stream, config: HelixConfiguration, checkpoint: byte[], cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.stream inference stream config checkpoint cancellationToken
 
+    /// Continues an extraction from a caller-held checkpoint. Completed pages are reused.
+    member _.ExtractResumableAsync(path: string, config: HelixConfiguration, checkpoint: byte[]) : Task<HelixResult> =
+        throwIfDisposed ()
+        ExtractorSupport.path inference path config checkpoint CancellationToken.None
+
+    /// Continues an extraction from a caller-held checkpoint. Completed pages are reused.
     member _.ExtractResumableAsync(path: string, config: HelixConfiguration, checkpoint: byte[], cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.path inference path config checkpoint cancellationToken
 
+    /// Continues an extraction from a caller-held checkpoint. Completed pages are reused.
+    member _.ExtractResumableAsync(pages: PageImage[], config: HelixConfiguration, checkpoint: byte[]) : Task<HelixResult> =
+        throwIfDisposed ()
+        ExtractorSupport.pages inference pages config checkpoint CancellationToken.None
+
+    /// Continues an extraction from a caller-held checkpoint. Completed pages are reused.
     member _.ExtractResumableAsync(pages: PageImage[], config: HelixConfiguration, checkpoint: byte[], cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.pages inference pages config checkpoint cancellationToken

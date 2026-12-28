@@ -43,21 +43,6 @@ public sealed class PageJournal(RecordStore store)
         await store.PutAsync(StoreKeys.Stage(page.Number, "extracted"), "committed", StoreJson.Default.String, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<Page?> LoadExtractedAsync(int page, CancellationToken cancellationToken = default)
-    {
-        if (!await store.ContainsAsync(StoreKeys.Stage(page, "extracted"), cancellationToken).ConfigureAwait(false))
-            return null;
-        try
-        {
-            var value = await store.GetAsync(StoreKeys.Page(page), StoreJson.Default.Page, cancellationToken).ConfigureAwait(false);
-            return value is not null && value.Number == page && value.Blocks is not null ? value : null;
-        }
-        catch (HelixException ex) when (ex.Kind == HelixErrorKind.StorageFailure)
-        {
-            return null;
-        }
-    }
-
     public async Task CompleteAsync(int page, CancellationToken cancellationToken = default)
     {
         await store.PutAsync(StoreKeys.Stage(page, "complete"), "committed", StoreJson.Default.String, cancellationToken).ConfigureAwait(false);

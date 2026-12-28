@@ -97,6 +97,7 @@ internal static class OpenCvAnalysis
     {
         ct.ThrowIfCancellationRequested();
         using var gray = OpenCvBridge.Gray(color);
+        steps.Add("opencv");
         if (profile == ImageProfile.Photo)
         {
             using var denoised = new Mat();

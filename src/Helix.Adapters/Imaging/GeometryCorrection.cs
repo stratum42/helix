@@ -12,7 +12,8 @@ internal static class GeometryCorrection
         {
             try
             {
-                return OpenCvAnalysis.CorrectPerspective(source);
+                var corrected = OpenCvAnalysis.CorrectPerspective(source);
+                return (corrected.Image, corrected.ToSource, corrected.Step is null ? "opencv" : corrected.Step + ",opencv");
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
             {
@@ -50,7 +51,8 @@ internal static class GeometryCorrection
         {
             try
             {
-                return OpenCvAnalysis.Deskew(source);
+                var deskewed = OpenCvAnalysis.Deskew(source);
+                return (deskewed.Image, deskewed.ToSource, deskewed.Step is null ? "opencv" : deskewed.Step + ",opencv");
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
             {

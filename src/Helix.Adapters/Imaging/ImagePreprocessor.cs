@@ -52,8 +52,6 @@ public sealed class ImagePreprocessor : IImagePreprocessor
             }
 
             ocr = BuildOcr(color, profile, prepared.Steps, ct);
-            if (OpenCvBridge.Available && !prepared.Steps.Contains("opencv"))
-                prepared.Steps.Add("opencv");
             var toPage = prepared.ToSource.Then(page.ToPage);
             return new PreparedPage(color, ocr, toPage, [.. prepared.Steps], profile);
         }
@@ -117,7 +115,8 @@ public sealed class ImagePreprocessor : IImagePreprocessor
                 current.Dispose();
             current = perspective.Image;
             toSource = perspective.ToSource.Then(toSource);
-            steps.Add(perspective.Step);
+            foreach (var step in perspective.Step.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                steps.Add(step);
         }
 
         var oriented = CorrectQuarterTurn(current, ct);
@@ -137,7 +136,8 @@ public sealed class ImagePreprocessor : IImagePreprocessor
                 current.Dispose();
             current = deskewed.Image;
             toSource = deskewed.ToSource.Then(toSource);
-            steps.Add(deskewed.Step);
+            foreach (var step in deskewed.Step.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                steps.Add(step);
         }
 
         if (steps.Count == 0)
@@ -225,6 +225,7 @@ public sealed class ImagePreprocessor : IImagePreprocessor
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
             {
+                steps.Add("skia-fallback");
             }
         }
 

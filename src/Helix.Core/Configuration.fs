@@ -31,6 +31,7 @@ type ExecutionTrace =
       DurationMilliseconds: float
       ActiveCpuWorkers: int }
 
+/// Size and expansion limits applied while a document is opened.
 [<CLIMutable>]
 type ZipBombLimits =
     { MaxCompressedBytes: int64
@@ -94,6 +95,7 @@ type PageImage =
       Bytes: byte[]
       MediaType: string }
 
+/// Caller-supplied OpenAI-compatible embedding endpoint. Vectors are requested only when BaseUrl and Model are set.
 [<CLIMutable>]
 type EmbeddingEndpoint =
     { BaseUrl: string
@@ -119,6 +121,7 @@ type EmbeddingEndpoint =
           TokenizerPath = ""
           TokenCounter = Unchecked.defaultof<Func<string, int>> }
 
+/// Disk store used for checkpoints, recovery, and ExtractStoredAsync.
 [<CLIMutable>]
 type StorageSettings =
     { Directory: string
@@ -132,6 +135,7 @@ type StorageSettings =
           RetainAfterSuccess = false
           RetentionPeriod = TimeSpan.FromDays 7.0 }
 
+/// Retry, circuit-breaker, recovery, and deadline settings for one extraction.
 [<CLIMutable>]
 type ResilienceSettings =
     { RetryLimit: int
@@ -151,6 +155,7 @@ type ResilienceSettings =
           RecoveryAttempts = 2
           ExtractionDeadline = Nullable() }
 
+/// Extraction settings. Load validates a helix.json file. Extraction validates the configuration again.
 [<CLIMutable>]
 type HelixConfiguration =
     { PrimaryVision: VisionEndpoint

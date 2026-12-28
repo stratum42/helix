@@ -250,6 +250,7 @@ and [<CLIMutable>] TableCell =
       Provenance: Provenance
       Content: Block[] }
 
+/// One extracted page. Blocks are in reading order.
 [<CLIMutable>]
 type Page =
     { Number: int
@@ -390,6 +391,7 @@ type HelixException(kind: HelixErrorKind, message: string, inner: Exception) =
     new(kind: HelixErrorKind, message: string) = HelixException(kind, message, null)
     member _.Kind = kind
 
+/// One typed extraction failure. Checkpoint and RecoveryId are set only when a store was retained.
 [<CLIMutable>]
 type HelixError =
     { Kind: HelixErrorKind
@@ -397,6 +399,7 @@ type HelixError =
       Checkpoint: byte[]
       RecoveryId: string }
 
+/// Result of ExtractAsync, ExtractResumableAsync, or ResumeAsync. Succeeded is true only when Error is null and Document is present.
 [<CLIMutable>]
 type HelixResult =
     { Document: HelixDocument
