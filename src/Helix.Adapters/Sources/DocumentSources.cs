@@ -1,0 +1,47 @@
+using Helix;
+using Helix.Adapters.Contracts;
+using Helix.Adapters.Runtime;
+
+namespace Helix.Adapters.Sources;
+
+public static class DocumentSources
+{
+    private delegate IDocumentSource Opener(
+        byte[] data, HelixConfiguration configuration, SecurityBudget budget, ExecutionRuntime runtime, CancellationToken cancellationToken);
+
+    private static readonly Opener[] Openers =
+    [
+        WordSource.Open,
+        PdfSource.Open,
+        ImageSource.Open,
+        ImageSource.Open,
+        ImageSource.Open,
+        ImageSource.Open,
+        (_, _, _, _, _) => throw new HelixException(HelixErrorKind.UnsupportedFormat, "Supplied images require the image collection entry point.")
+    ];
+
+    public static DocumentKind Detect(ReadOnlySpan<byte> data)
+    {
+        if (data.Length >= 4 && data[0] == (byte)'P' && data[1] == (byte)'K'
+            && ((data[2] == 3 && data[3] == 4) || (data[2] == 5 && data[3] == 6)))
+            return DocumentKind.Docx;
+        if (data.StartsWith("%PDF-"u8))
+            return DocumentKind.Pdf;
+        if (ImageSource.Detect(data) is { } image)
+            return image;
+        throw new HelixException(HelixErrorKind.UnsupportedFormat,
+            "Supported document formats are DOCX, PDF, JPEG, PNG, TIFF, and SVG.");
+    }
+
+    public static IDocumentSource Open(
+        byte[] data, HelixConfiguration configuration, SecurityBudget budget, ExecutionRuntime runtime, CancellationToken cancellationToken)
+    {
+        budget.CheckInput(data.LongLength);
+        var kind = Detect(data);
+        return Openers[(int)kind](data, configuration, budget, runtime, cancellationToken);
+    }
+
+    public static string Name(DocumentKind kind) => Names[(int)kind];
+
+    private static readonly string[] Names = ["docx", "pdf", "jpeg", "png", "tiff", "svg", "images"];
+}

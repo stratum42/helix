@@ -20,12 +20,14 @@ internal sealed class VectorKernels128 : ScalarKernels
         value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreBytes(Span<byte> destination, int offset, Vector128<uint> value)
+    private static unsafe void StoreBytes(Span<byte> destination, int offset, Vector128<uint> value)
     {
-        Span<uint> temporary = stackalloc uint[PixelsPerVector];
-        value.CopyTo(temporary);
-        for (var i = 0; i < PixelsPerVector; i++)
-            destination[offset + i] = (byte)temporary[i];
+        var packed = Vector128.Narrow(Vector128.Narrow(value, Vector128<uint>.Zero), Vector128<ushort>.Zero);
+        var target = destination.Slice(offset, PixelsPerVector);
+        fixed (byte* pointer = target)
+        {
+            *(uint*)pointer = packed.AsUInt32().ToScalar();
+        }
     }
 
     public override void CompositeOnWhite(Span<byte> bgra)
@@ -125,16 +127,20 @@ internal sealed class VectorKernels128 : ScalarKernels
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<uint> LoadBytes(ReadOnlySpan<byte> source, int offset)
+    private static unsafe Vector128<uint> LoadBytes(ReadOnlySpan<byte> source, int offset)
     {
-        Span<uint> temporary = stackalloc uint[PixelsPerVector];
-        for (var i = 0; i < PixelsPerVector; i++)
-            temporary[i] = source[offset + i];
-        return Vector128.Create<uint>(temporary);
+        var input = source.Slice(offset, PixelsPerVector);
+        fixed (byte* pointer = input)
+        {
+            var bytes = Vector128.CreateScalar(*(uint*)pointer).AsByte();
+            var words = Vector128.WidenLower(bytes);
+            return Vector128.WidenLower(words);
+        }
     }
 
     public override void Median3(Raster source, Raster destination, int startRow, int endRow)
     {
+        Span<byte> values = stackalloc byte[9];
         for (var y = startRow; y < endRow; y++)
         {
             var output = destination.Row(y);
@@ -174,7 +180,6 @@ internal sealed class VectorKernels128 : ScalarKernels
             }
             for (; x < source.Width - 1; x++)
             {
-                Span<byte> values = stackalloc byte[9];
                 for (var k = 0; k < 3; k++)
                 {
                     var i = x * 4 + k;
@@ -251,12 +256,14 @@ internal sealed class VectorKernels256 : ScalarKernels
         value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreBytes(Span<byte> destination, int offset, Vector256<uint> value)
+    private static unsafe void StoreBytes(Span<byte> destination, int offset, Vector256<uint> value)
     {
-        Span<uint> temporary = stackalloc uint[PixelsPerVector];
-        value.CopyTo(temporary);
-        for (var i = 0; i < PixelsPerVector; i++)
-            destination[offset + i] = (byte)temporary[i];
+        var packed = Vector256.Narrow(Vector256.Narrow(value, Vector256<uint>.Zero), Vector256<ushort>.Zero);
+        var target = destination.Slice(offset, PixelsPerVector);
+        fixed (byte* pointer = target)
+        {
+            *(ulong*)pointer = packed.AsUInt64().ToScalar();
+        }
     }
 
     public override void CompositeOnWhite(Span<byte> bgra)
@@ -356,16 +363,20 @@ internal sealed class VectorKernels256 : ScalarKernels
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<uint> LoadBytes(ReadOnlySpan<byte> source, int offset)
+    private static unsafe Vector256<uint> LoadBytes(ReadOnlySpan<byte> source, int offset)
     {
-        Span<uint> temporary = stackalloc uint[PixelsPerVector];
-        for (var i = 0; i < PixelsPerVector; i++)
-            temporary[i] = source[offset + i];
-        return Vector256.Create<uint>(temporary);
+        var input = source.Slice(offset, PixelsPerVector);
+        fixed (byte* pointer = input)
+        {
+            var bytes = Vector128.CreateScalar(*(ulong*)pointer).AsByte();
+            var (lower, upper) = Vector128.Widen(bytes);
+            return Vector256.Create(Vector128.WidenLower(lower), Vector128.WidenUpper(lower));
+        }
     }
 
     public override void Median3(Raster source, Raster destination, int startRow, int endRow)
     {
+        Span<byte> values = stackalloc byte[9];
         for (var y = startRow; y < endRow; y++)
         {
             var output = destination.Row(y);
@@ -405,7 +416,6 @@ internal sealed class VectorKernels256 : ScalarKernels
             }
             for (; x < source.Width - 1; x++)
             {
-                Span<byte> values = stackalloc byte[9];
                 for (var k = 0; k < 3; k++)
                 {
                     var i = x * 4 + k;
@@ -482,12 +492,14 @@ internal sealed class VectorKernels512 : ScalarKernels
         value.CopyTo(MemoryMarshal.Cast<byte, uint>(destination.Slice(pixel * 4, PixelsPerVector)));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreBytes(Span<byte> destination, int offset, Vector512<uint> value)
+    private static unsafe void StoreBytes(Span<byte> destination, int offset, Vector512<uint> value)
     {
-        Span<uint> temporary = stackalloc uint[PixelsPerVector];
-        value.CopyTo(temporary);
-        for (var i = 0; i < PixelsPerVector; i++)
-            destination[offset + i] = (byte)temporary[i];
+        var packed = Vector512.Narrow(Vector512.Narrow(value, Vector512<uint>.Zero), Vector512<ushort>.Zero);
+        var target = destination.Slice(offset, PixelsPerVector);
+        fixed (byte* pointer = target)
+        {
+            packed.GetLower().GetLower().Store(pointer);
+        }
     }
 
     public override void CompositeOnWhite(Span<byte> bgra)
@@ -587,16 +599,22 @@ internal sealed class VectorKernels512 : ScalarKernels
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector512<uint> LoadBytes(ReadOnlySpan<byte> source, int offset)
+    private static unsafe Vector512<uint> LoadBytes(ReadOnlySpan<byte> source, int offset)
     {
-        Span<uint> temporary = stackalloc uint[PixelsPerVector];
-        for (var i = 0; i < PixelsPerVector; i++)
-            temporary[i] = source[offset + i];
-        return Vector512.Create<uint>(temporary);
+        var input = source.Slice(offset, PixelsPerVector);
+        fixed (byte* pointer = input)
+        {
+            var bytes = Vector128.Load(pointer);
+            var (lower, upper) = Vector128.Widen(bytes);
+            var (a, b) = Vector128.Widen(lower);
+            var (c, d) = Vector128.Widen(upper);
+            return Vector512.Create(Vector256.Create(a, b), Vector256.Create(c, d));
+        }
     }
 
     public override void Median3(Raster source, Raster destination, int startRow, int endRow)
     {
+        Span<byte> values = stackalloc byte[9];
         for (var y = startRow; y < endRow; y++)
         {
             var output = destination.Row(y);
@@ -636,7 +654,6 @@ internal sealed class VectorKernels512 : ScalarKernels
             }
             for (; x < source.Width - 1; x++)
             {
-                Span<byte> values = stackalloc byte[9];
                 for (var k = 0; k < 3; k++)
                 {
                     var i = x * 4 + k;
