@@ -43,6 +43,10 @@ internal sealed class VisionSpanDto
     public string? Text { get; set; }
     public double? Confidence { get; set; }
     public double[]? Box { get; set; }
+    public bool? Bold { get; set; }
+    public bool? Italic { get; set; }
+    public bool? Underline { get; set; }
+    public bool? Formula { get; set; }
 }
 
 internal sealed class VisionCellDto

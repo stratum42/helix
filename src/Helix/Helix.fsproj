@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="Geometry.fs" />
     <Compile Include="Layout.fs" />
+    <Compile Include="Structure.fs" />
     <Compile Include="Fusion.fs" />
     <Compile Include="Checkpoint.fs" />
     <Compile Include="Validation.fs" />

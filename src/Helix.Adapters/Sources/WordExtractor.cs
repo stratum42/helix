@@ -53,8 +53,11 @@ internal sealed class WordExtractor
     private readonly HelixConfiguration _config;
     private readonly SecurityBudget _budget;
     private readonly Provenance _provenance = NativeBlocks.Source("native-word");
-    private readonly Dictionary<int, NumberFormatValues> _numbering = [];
+    private readonly Dictionary<int, NumberLevel[]> _numbering = [];
+    private readonly Dictionary<(int Id, int Level), int> _counters = [];
     private int _blockSerial;
+
+    private sealed record NumberLevel(string Format, int Start, string Bullet);
 
     public WordExtractor(WordprocessingDocument document, HelixConfiguration config, SecurityBudget budget)
     {
@@ -181,14 +184,21 @@ internal sealed class WordExtractor
         var style = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value ?? "";
         var kind = ClassifyParagraph(paragraph, style);
         var level = HeadingLevel(paragraph, style);
+        var indent = ReadIndent(paragraph);
+        if (kind == ElementType.ListItem)
+            text = WithListLabel(paragraph, text);
+        var displayed = kind != ElementType.ListItem && runs.Count > 0 && runs.All(r => r.Formula) && runs.Any(r => r.Displayed || r.Formula);
+        if (displayed)
+            kind = ElementType.Formula;
         var height = Math.Max(14, runs.Count == 0 ? 16 : runs.Max(r => r.Formatting.FontSize > 0 ? r.Formatting.FontSize + 4 : 16));
-        var bounds = NativeBlocks.Box(layout.Left, cursor.Y, layout.ContentWidth, height);
+        var left = layout.Left + Math.Max(0, indent.Points);
+        var bounds = NativeBlocks.Box(left, cursor.Y, Math.Max(12, layout.ContentWidth - Math.Max(0, indent.Points)), height);
 
         if (!string.IsNullOrWhiteSpace(text) || kind == ElementType.ListItem)
         {
             var spans = PlaceSpans(runs, bounds);
             var line = NativeBlocks.Line(text, bounds, spans);
-            yield return NativeBlocks.Create(
+            var block = NativeBlocks.Create(
                 NextId(pageNumber),
                 "",
                 kind,
@@ -197,6 +207,18 @@ internal sealed class WordExtractor
                 _provenance,
                 0,
                 textContent: NativeBlocks.Text(level, [line]));
+            block.TextContent.IndentLevel = indent.Level;
+            if (kind == ElementType.Formula)
+            {
+                block.Formula = new FormulaContent
+                {
+                    Text = text,
+                    Linear = text,
+                    Bounds = bounds,
+                    Displayed = true
+                };
+            }
+            yield return block;
             cursor.Y += height + 4;
         }
 
@@ -690,32 +712,89 @@ internal sealed class WordExtractor
     private List<RunFragment> ReadRuns(Paragraph paragraph)
     {
         var fragments = new List<RunFragment>();
-        foreach (var run in paragraph.Elements<Run>())
+        foreach (var child in paragraph.ChildElements)
         {
-            var text = string.Concat(run.Elements<Text>().Select(t => t.Text));
-            if (run.Elements<TabChar>().Any())
-                text += "\t";
-            if (string.IsNullOrEmpty(text))
+            if (child is Run run)
+            {
+                var text = string.Concat(run.Elements<Text>().Select(t => t.Text));
+                if (run.Elements<TabChar>().Any())
+                    text += "\t";
+                if (string.IsNullOrEmpty(text))
+                    continue;
+                var props = run.RunProperties;
+                var bold = props?.Bold is not null && props.Bold.Val?.Value != false;
+                var italic = props?.Italic is not null && props.Italic.Val?.Value != false;
+                var underline = props?.Underline is not null && props.Underline.Val?.Value != UnderlineValues.None;
+                var font = props?.RunFonts?.Ascii?.Value ?? props?.RunFonts?.HighAnsi?.Value ?? "";
+                var size = 11.0;
+                if (props?.FontSize?.Val?.Value is string halfPoints && double.TryParse(halfPoints, NumberStyles.Float, CultureInfo.InvariantCulture, out var hp))
+                    size = hp / 2.0;
+                fragments.Add(new RunFragment(text, NativeBlocks.Format(bold, italic, underline, font, size), false, false));
                 continue;
-            var props = run.RunProperties;
-            var bold = props?.Bold is not null && props.Bold.Val?.Value != false;
-            var italic = props?.Italic is not null && props.Italic.Val?.Value != false;
-            var underline = props?.Underline is not null && props.Underline.Val?.Value != UnderlineValues.None;
-            var font = props?.RunFonts?.Ascii?.Value ?? props?.RunFonts?.HighAnsi?.Value ?? "";
-            var size = 11.0;
-            if (props?.FontSize?.Val?.Value is string halfPoints && double.TryParse(halfPoints, NumberStyles.Float, CultureInfo.InvariantCulture, out var hp))
-                size = hp / 2.0;
-            fragments.Add(new RunFragment(text, NativeBlocks.Format(bold, italic, underline, font, size)));
+            }
+
+            if (child.LocalName is "oMath" or "oMathPara")
+            {
+                var linear = MathText(child);
+                if (linear.Length > 0)
+                    fragments.Add(new RunFragment(linear, NativeBlocks.Format(false, false, false, "Cambria Math", 11), true, child.LocalName == "oMathPara"));
+            }
         }
 
         if (fragments.Count == 0)
         {
             var fallback = string.Concat(paragraph.Descendants<Text>().Select(t => t.Text));
+            var math = MathText(paragraph);
             if (!string.IsNullOrEmpty(fallback))
-                fragments.Add(new RunFragment(fallback, NativeBlocks.Format(false, false, false, "", 11)));
+                fragments.Add(new RunFragment(fallback, NativeBlocks.Format(false, false, false, "", 11), false, false));
+            else if (math.Length > 0)
+                fragments.Add(new RunFragment(math, NativeBlocks.Format(false, false, false, "Cambria Math", 11), true, true));
         }
 
         return fragments;
+    }
+
+    private static string NormalizeFormat(NumberFormatValues? format)
+    {
+        if (format == NumberFormatValues.Decimal) return "decimal";
+        if (format == NumberFormatValues.LowerLetter) return "lowerLetter";
+        if (format == NumberFormatValues.UpperLetter) return "upperLetter";
+        if (format == NumberFormatValues.LowerRoman) return "lowerRoman";
+        if (format == NumberFormatValues.UpperRoman) return "upperRoman";
+        if (format == NumberFormatValues.Bullet) return "bullet";
+        return "decimal";
+    }
+
+    private static string MathText(OpenXmlElement element) =>
+        string.Concat(element.Descendants().Where(node => node.LocalName == "t").Select(node => node.InnerText)).Trim();
+
+    private static (double Points, int Level) ReadIndent(Paragraph paragraph)
+    {
+        var indent = paragraph.ParagraphProperties?.Indentation;
+        static double Twips(string? value) =>
+            double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed / 20.0 : 0;
+        var left = Twips(indent?.Left?.Value) - Twips(indent?.Hanging?.Value) + Twips(indent?.FirstLine?.Value);
+        if (left <= 1)
+            return (0, 0);
+        return (left, Math.Max(1, (int)Math.Round(left / 36.0)));
+    }
+
+    private string WithListLabel(Paragraph paragraph, string text)
+    {
+        var numbering = paragraph.ParagraphProperties?.NumberingProperties;
+        var id = numbering?.NumberingId?.Val?.Value;
+        if (id is null || !_numbering.TryGetValue(id.Value, out var levels) || levels.Length == 0)
+            return text;
+        var level = numbering?.NumberingLevelReference?.Val?.Value ?? 0;
+        if (level < 0 || level >= levels.Length)
+            level = 0;
+        var key = (id.Value, level);
+        var next = _counters.TryGetValue(key, out var current) ? current + 1 : levels[level].Start;
+        _counters[key] = next;
+        var label = Helix.Adapters.Language.ListMarkers.Render(levels[level].Format, next, levels[level].Bullet);
+        if (text.StartsWith(label, StringComparison.Ordinal))
+            return text;
+        return string.IsNullOrWhiteSpace(text) ? label : label + " " + text;
     }
 
     private static TextSpan[] PlaceSpans(List<RunFragment> runs, BoundingBox bounds)
@@ -759,7 +838,12 @@ internal sealed class WordExtractor
         var id = paragraph.ParagraphProperties?.NumberingProperties?.NumberingId?.Val?.Value;
         if (id is null)
             return false;
-        return _numbering.TryGetValue(id.Value, out var format) && format != NumberFormatValues.Bullet;
+        if (!_numbering.TryGetValue(id.Value, out var levels) || levels.Length == 0)
+            return false;
+        var level = paragraph.ParagraphProperties?.NumberingProperties?.NumberingLevelReference?.Val?.Value ?? 0;
+        if (level < 0 || level >= levels.Length)
+            level = 0;
+        return !string.Equals(levels[level].Format, "bullet", StringComparison.OrdinalIgnoreCase);
     }
 
     private void LoadNumbering()
@@ -774,8 +858,14 @@ internal sealed class WordExtractor
             if (id is null || abstractId is null)
                 continue;
             var abstractNum = numbering.Elements<AbstractNum>().FirstOrDefault(a => a.AbstractNumberId?.Value == abstractId);
-            var format = abstractNum?.Elements<DocumentFormat.OpenXml.Wordprocessing.Level>().FirstOrDefault()?.NumberingFormat?.Val?.Value ?? NumberFormatValues.Bullet;
-            _numbering[id.Value] = format;
+            var levels = abstractNum?.Elements<DocumentFormat.OpenXml.Wordprocessing.Level>().Select(level =>
+            {
+                var format = NormalizeFormat(level.NumberingFormat?.Val?.Value);
+                var start = level.StartNumberingValue?.Val?.Value ?? 1;
+                var bullet = level.LevelText?.Val?.Value ?? "•";
+                return new NumberLevel(format, start, bullet);
+            }).ToArray() ?? [new NumberLevel("bullet", 1, "•")];
+            _numbering[id.Value] = levels;
         }
     }
 
@@ -933,7 +1023,7 @@ internal sealed class WordExtractor
         }
     }
 
-    private readonly record struct RunFragment(string Text, TextFormatting Formatting);
+    private readonly record struct RunFragment(string Text, TextFormatting Formatting, bool Formula, bool Displayed);
     private readonly record struct PageLayout(double Width, double Height, double Left, double Right, double Top, double Bottom, double ContentWidth);
     private sealed class Cursor { public double Y; }
 }

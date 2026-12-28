@@ -62,6 +62,7 @@ type ElementType =
     | Diagram = 12
     | Form = 13
     | FormField = 14
+    | Formula = 15
 
 [<CLIMutable>]
 type TextFormatting =
@@ -89,9 +90,18 @@ type TextLine =
 [<CLIMutable>]
 type TextContent =
     { Level: int
+      IndentLevel: int
       Language: string
       IsHandwritten: bool
       Lines: TextLine[] }
+
+/// A mathematical expression kept as one span or one displayed block.
+[<CLIMutable>]
+type FormulaContent =
+    { Text: string
+      Linear: string
+      Bounds: BoundingBox
+      Displayed: bool }
 
 /// Encoded image data. The array is owned by the result and must be treated as read-only.
 [<CLIMutable>]
@@ -208,6 +218,7 @@ type Block =
       Image: ImageContent
       Diagram: DiagramContent
       Form: FormContent
+      Formula: FormulaContent
       Children: Block[] }
 
 and [<CLIMutable>] TableCell =
@@ -247,6 +258,7 @@ type LexemeKind =
     | Email = 3
     | Url = 4
     | Identifier = 5
+    | Formula = 6
 
 /// A structural unit and its text embedding. Offsets are UTF-16 positions within the source element's text.
 [<CLIMutable>]
@@ -401,7 +413,8 @@ module Elements =
         | ElementType.Caption
         | ElementType.Annotation
         | ElementType.Form
-        | ElementType.FormField -> "text"
+        | ElementType.FormField
+        | ElementType.Formula -> "text"
         | other -> invalidArg "kind" (sprintf "Unknown element type %A" other)
 
     let create (kind: ElementType) (text: string) (bounds: BoundingBox) (confidence: float) (provenance: Provenance) : Block =
@@ -421,4 +434,5 @@ module Elements =
           Image = Unchecked.defaultof<ImageContent>
           Diagram = Unchecked.defaultof<DiagramContent>
           Form = Unchecked.defaultof<FormContent>
+          Formula = Unchecked.defaultof<FormulaContent>
           Children = [||] }

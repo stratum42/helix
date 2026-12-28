@@ -138,7 +138,7 @@ module Pipeline =
         let note = if config.ContainsHandwriting then "handwriting:configured" else "handwriting:detected"
         let content =
             if Geometry.isNull block.TextContent then
-                { Level = 0; Language = block.Provenance.Language; IsHandwritten = true; Lines = [||] }
+                { Level = 0; IndentLevel = 0; Language = block.Provenance.Language; IsHandwritten = true; Lines = [||] }
             else { block.TextContent with IsHandwritten = true }
         { block with
             TextContent = content
@@ -842,7 +842,7 @@ module Pipeline =
                                 { Number = descriptor.Number
                                   Width = descriptor.Width
                                   Height = descriptor.Height
-                                  Blocks = Fusion.identify descriptor.Number bounded }
+                                  Blocks = Fusion.identify descriptor.Number (Structure.assignIndent bounded) }
                             do! journal.CommitPageAsync(page, runtime.Token)
                             do! journal.CompleteAsync(page.Number, runtime.Token)
                             work.Result <- page

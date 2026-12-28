@@ -1,5 +1,7 @@
 # Helix vision contract `helix.vision.v2`
 
+Helix also accepts `helix.vision.v3`. A v3 response may add block type `formula` and span fields `bold`, `italic`, `underline`, and `formula`. A v2 response is mapped with empty formatting.
+
 Helix sends page or figure images to a caller-supplied OpenAI-compatible chat-completions endpoint. The model must return a single JSON object that matches this contract. Responses that omit required fields, use unknown properties, or leave the contract version are rejected as vision-endpoint failures.
 
 Helix never defaults to OpenAI, ChatGPT, or `api.openai.com`. The caller supplies the base URL, API key, and model name.

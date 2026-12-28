@@ -66,6 +66,9 @@ module Geometry =
         let diagram =
             if isNull block.Diagram then block.Diagram
             else { block.Diagram with Nodes = block.Diagram.Nodes |> Array.map (fun n -> { n with Bounds = map n.Bounds }) }
+        let formula =
+            if isNull block.Formula then block.Formula
+            else { block.Formula with Bounds = map block.Formula.Bounds }
         let form =
             if isNull block.Form then block.Form
             else
@@ -79,6 +82,7 @@ module Geometry =
             Chart = chart
             Diagram = diagram
             Form = form
+            Formula = formula
             Children = block.Children |> Array.map (mapBlock map)
             Cells =
                 block.Cells

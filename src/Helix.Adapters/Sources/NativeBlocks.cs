@@ -58,6 +58,7 @@ internal static class NativeBlocks
     public static TextContent Text(int level, TextLine[] lines) => new()
     {
         Level = level,
+        IndentLevel = 0,
         Language = "",
         IsHandwritten = false,
         Lines = lines

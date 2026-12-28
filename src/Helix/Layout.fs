@@ -115,8 +115,8 @@ module Layout =
                   Provenance = provenance t steps
                   Formatting = plainFormatting }) }
 
-    let private bullet = Regex(@"^\s*([•●▪◦‣\-–*]|\(?\d{1,3}[.)]|\(?[A-Za-z][.)])\s+", RegexOptions.Compiled)
-    let private numbered = Regex(@"^\s*\(?\d{1,3}[.)]\s+", RegexOptions.Compiled)
+    let private bullet = Helix.Adapters.Language.ListMarkers.IsListItem
+    let private numbered = Helix.Adapters.Language.ListMarkers.IsOrdered
     let private fieldPattern = Regex(@"^\s*([^:]{1,60}?)\s*:\s*(.*)$", RegexOptions.Compiled)
     let private checkboxPattern = Regex(@"^\s*(\[ \]|\[x\]|\[X\]|☐|☑|☒|□|■)\s*(.*)$", RegexOptions.Compiled)
 
@@ -125,7 +125,7 @@ module Layout =
         let text = lines |> Array.map (fun l -> l.Text) |> String.concat "\n"
         let confidence = if lines.Length = 0 then 0.0 else lines |> Array.averageBy (fun l -> l.Confidence)
         { Elements.create kind text (Geometry.union (lines |> Seq.map (fun l -> l.Bounds))) confidence p with
-            TextContent = { Level = level; Language = p.Language; IsHandwritten = false; Lines = lines } }
+            TextContent = { Level = level; IndentLevel = 0; Language = p.Language; IsHandwritten = false; Lines = lines } }
 
     /// Detects borderless tables from consecutive rows whose segments align in at least two columns.
     let private borderlessTables (items: Segment[]) : (Block * Set<int>)[] =
@@ -430,7 +430,7 @@ module Layout =
                 formFields.Add field
             | _ ->
                 let kind =
-                    if bullet.IsMatch segment.Text then ElementType.ListItem
+                    if bullet segment.Text then ElementType.ListItem
                     elif typicalHeight > 0.0 && segment.Bounds.Height >= typicalHeight * 1.45 && segment.Tokens.Length <= 14 then
                         ElementType.Heading
                     else ElementType.Paragraph
@@ -474,7 +474,7 @@ module Layout =
                     items.Add sorted[i]
                     i <- i + 1
                 let values = items.ToArray()
-                let kind = if numbered.IsMatch values[0].Text then ElementType.OrderedList else ElementType.UnorderedList
+                let kind = if numbered values[0].Text then ElementType.OrderedList else ElementType.UnorderedList
                 grouped.Add
                     { Elements.create
                           kind

@@ -13,28 +13,43 @@ module Trigrams =
         if normalized.Length = 0 then ""
         else normalized.ToLowerInvariant()
 
+    let private formulaSegments (text: string) =
+        let ranges = FormulaScan.Find text
+        if ranges.Length = 0 then [| 0, text.Length |]
+        else
+            let parts = ResizeArray<int * int>()
+            let mutable cursor = 0
+            for formulaStart, formulaLength in ranges do
+                if formulaStart > cursor then parts.Add(cursor, formulaStart - cursor)
+                parts.Add(formulaStart, formulaLength)
+                cursor <- formulaStart + formulaLength
+            if cursor < text.Length then parts.Add(cursor, text.Length - cursor)
+            parts.ToArray()
+
     let private addSite (site: StructuralUnits.TextSite) (output: ResizeArray<Trigram>) (remaining: int byref) =
         if remaining > 0 then
             let text = lowered site.Text
-            let scalars = TextScan.CountScalars(text.AsSpan())
-            if scalars >= 3 then
-                let starts = Array.zeroCreate<int> scalars
-                let filled = TextScan.FillScalarStarts(text.AsSpan(), starts.AsSpan())
-                if filled >= 3 then
-                    let limit = filled - 2
-                    let mutable i = 0
-                    while i < limit && remaining > 0 do
-                        let start = starts[i]
-                        let finish = if i + 3 < filled then starts[i + 3] else text.Length
-                        if start >= 0 && finish > start && finish <= text.Length then
-                            output.Add
-                                { ElementId = site.ElementId
-                                  PageNumber = site.PageNumber
-                                  ReadingOrder = site.ReadingOrder
-                                  Value = text.Substring(start, finish - start)
-                                  Start = start }
-                            remaining <- remaining - 1
-                        i <- i + 1
+            for start, length in formulaSegments text do
+                let slice = text.Substring(start, length)
+                let scalars = TextScan.CountScalars(slice.AsSpan())
+                if scalars >= 3 then
+                    let starts = Array.zeroCreate<int> scalars
+                    let filled = TextScan.FillScalarStarts(slice.AsSpan(), starts.AsSpan())
+                    if filled >= 3 then
+                        let limit = filled - 2
+                        let mutable i = 0
+                        while i < limit && remaining > 0 do
+                            let local = starts[i]
+                            let finish = if i + 3 < filled then starts[i + 3] else slice.Length
+                            if local >= 0 && finish > local && finish <= slice.Length then
+                                output.Add
+                                    { ElementId = site.ElementId
+                                      PageNumber = site.PageNumber
+                                      ReadingOrder = site.ReadingOrder
+                                      Value = slice.Substring(local, finish - local)
+                                      Start = start + local }
+                                remaining <- remaining - 1
+                            i <- i + 1
 
     /// Generates NFC lowercase trigrams that never cross structural-unit boundaries.
     let generate (page: Page) : Trigram[] =

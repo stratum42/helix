@@ -66,6 +66,7 @@ internal static class NativeBlocks
         block.TextContent = new TextContent
         {
             Level = 0,
+            IndentLevel = 0,
             Language = "",
             IsHandwritten = false,
             Lines = [line]

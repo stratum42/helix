@@ -223,6 +223,23 @@ internal sealed class PdfExtractor
     {
         var words = page.GetWords().Where(w => !string.IsNullOrWhiteSpace(w.Text)).ToList();
         var lines = GroupWordLines(words, page);
+        var underlines = page.GetAnnotations()
+            .Where(annotation => annotation.Type == AnnotationType.Underline)
+            .Select(annotation => ToTopLeft(annotation.Rectangle, page))
+            .ToArray();
+        if (underlines.Length > 0)
+        {
+            lines = lines.Select(line => line with
+            {
+                Spans = line.Spans.Select(span =>
+                {
+                    if (!underlines.Any(box => NativeBlocks.Overlaps(span.Bounds, box)))
+                        return span;
+                    span.Formatting.Underline = true;
+                    return span;
+                }).ToArray()
+            }).ToList();
+        }
         var blocks = new List<Block>();
         if (lines.Count == 0)
             return blocks;
@@ -253,9 +270,12 @@ internal sealed class PdfExtractor
         var text = string.Join(" ", lines.Select(l => l.Text));
         var bounds = lines.Select(l => l.Bounds).Aggregate((a, b) => a.Union(b));
         var type = ClassifyLine(lines[0], medianSize);
+        var math = lines.SelectMany(l => l.Spans).Any(span => Helix.Adapters.Language.FormulaScan.IsMathFont(span.Formatting.FontName));
+        if (math && lines.SelectMany(l => l.Spans).All(span => Helix.Adapters.Language.FormulaScan.IsMathFont(span.Formatting.FontName) || string.IsNullOrWhiteSpace(span.Text)))
+            type = ElementType.Formula;
         var level = type == ElementType.Heading ? HeadingLevel(lines[0].FontSize, medianSize) : 0;
         var helixLines = lines.Select(l => NativeBlocks.Line(l.Text, l.Bounds, l.Spans)).ToArray();
-        return NativeBlocks.Create(
+        var block = NativeBlocks.Create(
             NextId(pageNumber),
             "",
             type,
@@ -265,6 +285,17 @@ internal sealed class PdfExtractor
             0,
             textContent: NativeBlocks.Text(level, helixLines),
             confidence: 0.96);
+        if (type == ElementType.Formula)
+        {
+            block.Formula = new FormulaContent
+            {
+                Text = text,
+                Linear = text,
+                Bounds = bounds,
+                Displayed = true
+            };
+        }
+        return block;
     }
 
     private static ElementType ClassifyLine(TextLineModel line, double medianSize)
@@ -284,12 +315,7 @@ internal sealed class PdfExtractor
         return 3;
     }
 
-    private static bool IsListItem(string text)
-        => text.StartsWith("•", StringComparison.Ordinal)
-           || text.StartsWith("◦", StringComparison.Ordinal)
-           || text.StartsWith("- ", StringComparison.Ordinal)
-           || text.StartsWith("* ", StringComparison.Ordinal)
-           || (text.Length > 2 && char.IsDigit(text[0]) && (text[1] == '.' || text[1] == ')'));
+    private static bool IsListItem(string text) => Helix.Adapters.Language.ListMarkers.IsListItem(text);
 
     private static bool SameParagraph(TextLineModel previous, TextLineModel next)
     {

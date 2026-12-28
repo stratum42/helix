@@ -116,6 +116,25 @@ module Fusion =
                     | _ -> cell)
             merged
 
+    let private hasFormatting (content: TextContent) =
+        not (Geometry.isNull content)
+        && not (isNull content.Lines)
+        && content.Lines
+           |> Array.exists (fun line ->
+                not (Geometry.isNull line)
+                && not (isNull line.Spans)
+                && line.Spans
+                   |> Array.exists (fun span ->
+                        not (Geometry.isNull span)
+                        && not (Geometry.isNull span.Formatting)
+                        && (span.Formatting.Bold || span.Formatting.Italic || span.Formatting.Underline)))
+
+    let private keepFormatting (chosen: TextContent) (left: TextContent) (right: TextContent) =
+        if hasFormatting chosen then chosen
+        elif hasFormatting left then left
+        elif hasFormatting right then right
+        else chosen
+
     let private merge (winner: Candidate) (other: Candidate) : Candidate =
         let a = winner.Block
         let b = other.Block
@@ -137,7 +156,8 @@ module Fusion =
                     Chart = chart
                     Diagram = choose a.Diagram b.Diagram
                     Form = choose a.Form b.Form
-                    TextContent = choose a.TextContent b.TextContent
+                    TextContent = keepFormatting (choose a.TextContent b.TextContent) a.TextContent b.TextContent
+                    Formula = choose a.Formula b.Formula
                     Interpretation = if String.IsNullOrEmpty a.Interpretation then b.Interpretation else a.Interpretation
                     Children = if a.Children.Length > 0 then a.Children else b.Children } }
 

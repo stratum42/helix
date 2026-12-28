@@ -366,6 +366,7 @@ module StructuralUnits =
 
     let private isSentenceEnd (text: string) (index: int) =
         if index < 0 || index >= text.Length then false
+        elif FormulaScan.Contains(text, index) then false
         else
             match text[index] with
             | '.' | '!' | '?' | '\u2026' | '\u037E' ->
@@ -464,13 +465,29 @@ module StructuralUnits =
             parts.Add(struct (start, finish))
             parts.ToArray()
 
+    let private insideFormula (text: string) (start: int) (finish: int) =
+        FormulaScan.Find text
+        |> Array.exists (fun struct (formulaStart, formulaLength) ->
+            start < formulaStart + formulaLength && finish > formulaStart && not (start <= formulaStart && finish >= formulaStart + formulaLength))
+
     let private splitText (counter: Func<string, int>) (text: string) (budget: int) =
         let value = textOf text
         if value.Length = 0 then [||]
         elif countOf counter value <= budget then [| struct (0, value.Length) |]
         else
             let atoms = expand counter value 0 value.Length budget 0
-            pack counter value atoms budget
+            let packed = pack counter value atoms budget
+            packed
+            |> Array.collect (fun struct (start, finish) ->
+                if not (insideFormula value start finish) then [| struct (start, finish) |]
+                else
+                    let ranges = FormulaScan.Find value
+                    let hit = ranges |> Array.find (fun struct (formulaStart, formulaLength) -> start < formulaStart + formulaLength && finish > formulaStart)
+                    let struct (formulaStart, formulaLength) = hit
+                    [| if start < formulaStart then struct (start, formulaStart)
+                       struct (formulaStart, formulaStart + formulaLength)
+                       if finish > formulaStart + formulaLength then struct (formulaStart + formulaLength, finish) |])
+            |> Array.filter (fun struct (start, finish) -> finish > start)
 
     let private emit
         (pageNumber: int)
@@ -629,7 +646,8 @@ module StructuralUnits =
            emitChart     // Chart
            emitDiagram   // Diagram
            emitForm      // Form
-           emitText |]   // FormField
+           emitText      // FormField
+           emitText |]   // Formula
 
     let private headingLevel (block: Block) =
         if Geometry.isNull block.TextContent || block.TextContent.Level <= 0 then 1
@@ -654,11 +672,49 @@ module StructuralUnits =
                     Some(2 + dots)
                 else None
 
+    let private emphasizedLevel (block: Block) =
+        let text = lineText block |> fun value -> value.Trim()
+        if text.Length = 0 || text.Length > shortOpenerLimit then None
+        elif Geometry.isNull block.TextContent || isNull block.TextContent.Lines then None
+        else
+            let spans =
+                block.TextContent.Lines
+                |> Array.collect (fun line -> if Geometry.isNull line || isNull line.Spans then [||] else line.Spans)
+                |> Array.filter (fun span -> not (Geometry.isNull span) && not (String.IsNullOrWhiteSpace span.Text))
+            if spans.Length = 0 then None
+            elif spans |> Array.forall (fun span -> not (Geometry.isNull span.Formatting) && (span.Formatting.Italic || span.Formatting.Underline)) then
+                Some 2
+            else None
+
+    let private sigilLevel (text: string) =
+        let value = textOf text
+        if value.Length = 0 then None
+        else
+            let lineEnd = value.IndexOfAny([| '\r'; '\n' |])
+            let line = (if lineEnd < 0 then value else value.Substring(0, lineEnd)).Trim()
+            if line.Length = 0 || line.Length > shortOpenerLimit then None
+            elif line.StartsWith("¶", StringComparison.Ordinal) then Some 2
+            elif line.StartsWith("§", StringComparison.Ordinal) then Some 2
+            else
+                let matched =
+                    Text.RegularExpressions.Regex.IsMatch(
+                        line,
+                        @"^(?:№|Nº|No\.|ss\.|s\.)\s*\d+",
+                        Text.RegularExpressions.RegexOptions.IgnoreCase ||| Text.RegularExpressions.RegexOptions.CultureInvariant)
+                if matched then Some 2 else None
+
     /// Heading level, or a legal article/section opener. Numbered clauses stay inside the current subsection.
     let private sectionLevel (block: Block) =
         if Geometry.isNull block then None
+        elif block.Type = ElementType.Formula || block.Type = ElementType.ListItem then None
         elif block.Type = ElementType.Heading then Some(headingLevel block)
-        elif block.Type = ElementType.Paragraph || block.Type = ElementType.ListItem then legalLevel (lineText block)
+        elif block.Type = ElementType.Paragraph then
+            match sigilLevel (lineText block) with
+            | Some level -> Some level
+            | None ->
+                match legalLevel (lineText block) with
+                | Some level -> Some level
+                | None -> emphasizedLevel block
         else None
 
     let rec private collectSectionText (block: Block) (depth: int) (lines: ResizeArray<string>) =
@@ -708,10 +764,18 @@ module StructuralUnits =
             | Some level ->
                 let start = index
                 index <- index + 1
+                let openerIndent =
+                    if Geometry.isNull placed[start].Block.TextContent then 0
+                    else placed[start].Block.TextContent.IndentLevel
                 while index < placed.Length
                       && (match sectionLevel placed[index].Block with
                           | Some next when next <= level -> false
-                          | _ -> true) do
+                          | _ ->
+                              let next = placed[index].Block
+                              let indent = if Geometry.isNull next.TextContent then 0 else next.TextContent.IndentLevel
+                              let shallower = indent < openerIndent
+                              let ends = shallower && (sectionLevel next).IsSome
+                              not ends) do
                     index <- index + 1
                 let members = placed[start .. index - 1]
                 if members.Length > 1 then

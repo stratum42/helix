@@ -16,7 +16,8 @@ public enum ScanKind
     Date = 2,
     Email = 3,
     Url = 4,
-    Identifier = 5
+    Identifier = 5,
+    Formula = 6
 }
 
 /// <summary>One scanned token with UTF-16 offsets into the source text.</summary>
@@ -114,6 +115,13 @@ public static class TextScan
             if (i >= text.Length)
                 break;
 
+            if (TryFormula(text, i, out var formulaLength))
+            {
+                tokens.Add(new ScanToken(i, formulaLength, ScanKind.Formula, -1));
+                i += formulaLength;
+                continue;
+            }
+
             if (TryUrl(text, i, out var length) ||
                 TryEmail(text, i, out length) ||
                 TryDate(text, i, out length) ||
@@ -142,6 +150,22 @@ public static class TextScan
         }
 
         return [.. tokens];
+    }
+
+    private static bool TryFormula(string text, int start, out int length)
+    {
+        length = 0;
+        foreach (var (formulaStart, formulaLength) in FormulaScan.Find(text))
+        {
+            if (formulaStart == start)
+            {
+                length = formulaLength;
+                return true;
+            }
+            if (formulaStart > start)
+                return false;
+        }
+        return false;
     }
 
     /// <summary>Finds the next line break at or after <paramref name="start"/>.</summary>

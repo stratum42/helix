@@ -25,7 +25,8 @@ internal static class VisionMapper
         ["chart"] = ElementType.Chart,
         ["diagram"] = ElementType.Diagram,
         ["form"] = ElementType.Form,
-        ["formField"] = ElementType.FormField
+        ["formField"] = ElementType.FormField,
+        ["formula"] = ElementType.Formula
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static readonly FrozenDictionary<string, FormFieldType> FieldTypes = new Dictionary<string, FormFieldType>(StringComparer.Ordinal)
@@ -48,13 +49,14 @@ internal static class VisionMapper
     private static readonly string[] Categories =
     [
         "text", "text", "text", "text", "text", "text", "text", "text", "text",
-        "table", "figure", "figure", "figure", "text", "text"
+        "table", "figure", "figure", "figure", "text", "text", "text"
     ];
 
     public static VisionResponse Map(VisionDocumentDto document, VisionRequest request)
     {
-        if (!string.Equals(document.Contract, VisionPrompts.Contract, StringComparison.Ordinal))
-            Fail("Vision response does not match contract helix.vision.v2.");
+        if (!string.Equals(document.Contract, "helix.vision.v2", StringComparison.Ordinal)
+            && !string.Equals(document.Contract, "helix.vision.v3", StringComparison.Ordinal))
+            Fail("Vision response does not match contract helix.vision.v2 or helix.vision.v3.");
 
         var interpretation = document.Interpretation ?? "";
         var blocks = document.Blocks ?? [];
@@ -114,6 +116,9 @@ internal static class VisionMapper
             Image = MapImage(dto.Image, type),
             Diagram = MapDiagram(dto.Diagram, request, modelVersion),
             Form = MapForm(dto.Form, request, modelVersion),
+            Formula = type == ElementType.Formula
+                ? new FormulaContent { Text = text, Linear = text, Bounds = bounds, Displayed = true }
+                : null!,
             Children = children
         };
     }
@@ -177,7 +182,14 @@ internal static class VisionMapper
                     Bounds = spans[s].Box is null ? BoundingBox.Empty : RequireBox(spans[s].Box, request.Image.Width, request.Image.Height, "span"),
                     Confidence = RequireConfidence(spans[s].Confidence, "span"),
                     Provenance = ProvenanceOf("", dto.Language, handwriting),
-                    Formatting = new TextFormatting()
+                    Formatting = new TextFormatting
+                    {
+                        Bold = spans[s].Bold == true,
+                        Italic = spans[s].Italic == true,
+                        Underline = spans[s].Underline == true,
+                        FontName = spans[s].Formula == true ? "formula" : "",
+                        FontSize = 0
+                    }
                 };
             }
             mapped[i] = new TextLine
@@ -192,6 +204,7 @@ internal static class VisionMapper
         return new TextContent
         {
             Level = dto.Level ?? (type == ElementType.Heading ? 1 : 0),
+            IndentLevel = 0,
             Language = dto.Language ?? "",
             IsHandwritten = handwriting ?? false,
             Lines = mapped

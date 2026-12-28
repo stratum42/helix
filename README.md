@@ -79,7 +79,8 @@ dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url htt
 - Rasterizes PDF pages and decodes JPEG, PNG, multi-page TIFF, and SVG
 - Runs PP-OCRv6 programmatic OCR, with PP-OCRv5 models for Greek and Bulgarian, and optional Tesseract
 - Fuses native, OCR, and vision hypotheses using documented preference rules
-- Builds embedding units from document structure, including a whole heading or legal subsection, and recovers a subsection when the opener was left as an ordinary paragraph
+- Records indent, italic and underlined text, formulas, list markers, and legal sigils
+- Builds embedding units from document structure, including a whole heading or legal subsection, and keeps each formula and list item whole
 - Computes lexemes for the 24 official EU languages and English, and character trigrams that stay inside each structural element
 - Calls a caller-supplied OpenAI-compatible embedding endpoint with text only
 
