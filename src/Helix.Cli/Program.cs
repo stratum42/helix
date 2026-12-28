@@ -7,7 +7,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
 {
     Console.WriteLine("""
         Usage: helix <document> [options]
-          Supported formats: DOCX, PDF, JPEG, PNG, TIFF, SVG
+          Supported formats: DOCX, PDF, JPEG, PNG, TIFF, SVG, EML
           --config PATH             Load settings from helix.json
           --vision-url URL          OpenAI-compatible primary vision endpoint
           --vision-model MODEL      Vision model name

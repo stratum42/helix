@@ -83,6 +83,7 @@ module Geometry =
             Diagram = diagram
             Form = form
             Formula = formula
+            Message = block.Message
             Children = block.Children |> Array.map (mapBlock map)
             Cells =
                 block.Cells

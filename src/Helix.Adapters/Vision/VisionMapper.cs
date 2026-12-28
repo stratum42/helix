@@ -49,7 +49,7 @@ internal static class VisionMapper
     private static readonly string[] Categories =
     [
         "text", "text", "text", "text", "text", "text", "text", "text", "text",
-        "table", "figure", "figure", "figure", "text", "text", "text"
+        "table", "figure", "figure", "figure", "text", "text", "text", "text"
     ];
 
     public static VisionResponse Map(VisionDocumentDto document, VisionRequest request)
@@ -119,6 +119,7 @@ internal static class VisionMapper
             Formula = type == ElementType.Formula
                 ? new FormulaContent { Text = text, Linear = text, Bounds = bounds, Displayed = true }
                 : null!,
+            Message = null!,
             Children = children
         };
     }

@@ -63,6 +63,7 @@ type ElementType =
     | Form = 13
     | FormField = 14
     | Formula = 15
+    | Message = 16
 
 [<CLIMutable>]
 type TextFormatting =
@@ -94,6 +95,21 @@ type TextContent =
       Language: string
       IsHandwritten: bool
       Lines: TextLine[] }
+
+type MessageRole =
+    | Chat = 0
+    | Email = 1
+    | Quoted = 2
+    | Forwarded = 3
+
+/// One party-separated turn in a chat or email thread.
+[<CLIMutable>]
+type MessageContent =
+    { Party: string
+      Timestamp: string
+      Subject: string
+      Role: MessageRole
+      Body: string }
 
 /// A mathematical expression kept as one span or one displayed block.
 [<CLIMutable>]
@@ -219,6 +235,7 @@ type Block =
       Diagram: DiagramContent
       Form: FormContent
       Formula: FormulaContent
+      Message: MessageContent
       Children: Block[] }
 
 and [<CLIMutable>] TableCell =
@@ -414,7 +431,8 @@ module Elements =
         | ElementType.Annotation
         | ElementType.Form
         | ElementType.FormField
-        | ElementType.Formula -> "text"
+        | ElementType.Formula
+        | ElementType.Message -> "text"
         | other -> invalidArg "kind" (sprintf "Unknown element type %A" other)
 
     let create (kind: ElementType) (text: string) (bounds: BoundingBox) (confidence: float) (provenance: Provenance) : Block =
@@ -435,4 +453,5 @@ module Elements =
           Diagram = Unchecked.defaultof<DiagramContent>
           Form = Unchecked.defaultof<FormContent>
           Formula = Unchecked.defaultof<FormulaContent>
+          Message = Unchecked.defaultof<MessageContent>
           Children = [||] }

@@ -253,7 +253,7 @@ internal static class Program
                         for (var i = 0; i < source.Pages.Count; i++)
                         {
                             _ = source.LoadPage(i, cancellation.Token);
-                            if (source.Kind != DocumentKind.Docx)
+                            if (source.Kind != DocumentKind.Docx && source.Kind != DocumentKind.Email)
                             {
                                 using var rendered = source.RenderPage(i, cancellation.Token);
                             }

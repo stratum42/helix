@@ -70,7 +70,7 @@ module Pipeline =
 
     let private includeImages (config: HelixConfiguration) (kind: DocumentKind) =
         if config.IncludeFigureImages.HasValue then config.IncludeFigureImages.Value
-        else kind <> DocumentKind.Docx && kind <> DocumentKind.Pdf
+        else kind <> DocumentKind.Docx && kind <> DocumentKind.Pdf && kind <> DocumentKind.Email
 
     let private moveToken (t: Transform) (token: RecognizedToken) =
         RecognizedToken(token.Text, t.Map token.Bounds, token.Confidence, token.Engine, token.ModelVersion)
@@ -833,16 +833,23 @@ module Pipeline =
                         task {
                             let descriptor = work.Source.Descriptor
                             let ordered =
-                                if document.Kind = DocumentKind.Docx then work.Blocks
+                                if document.Kind = DocumentKind.Docx || document.Kind = DocumentKind.Email then work.Blocks
                                 else ReadingOrder.order (fun (b: Block) -> b.Bounds) work.Blocks
                             let bounded =
                                 ordered
                                 |> Array.map (Geometry.mapBlock (Geometry.clamp descriptor.Width descriptor.Height))
+                            let segmented =
+                                if document.Kind = DocumentKind.Jpeg
+                                   || document.Kind = DocumentKind.Png
+                                   || document.Kind = DocumentKind.Tiff
+                                   || document.Kind = DocumentKind.Images then
+                                    Conversation.segment bounded descriptor.Width
+                                else bounded
                             let page =
                                 { Number = descriptor.Number
                                   Width = descriptor.Width
                                   Height = descriptor.Height
-                                  Blocks = Fusion.identify descriptor.Number (Structure.assignIndent bounded) }
+                                  Blocks = Fusion.identify descriptor.Number (Structure.assignIndent segmented) }
                             do! journal.CommitPageAsync(page, runtime.Token)
                             do! journal.CompleteAsync(page.Number, runtime.Token)
                             work.Result <- page

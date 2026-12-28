@@ -11,7 +11,8 @@ public enum DocumentKind
     Png,
     Tiff,
     Svg,
-    Images
+    Images,
+    Email
 }
 
 public enum RecognitionMode

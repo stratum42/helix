@@ -19,7 +19,7 @@ Pages pass through six stages connected by bounded channels:
 5. Encode and interpret figures and recognize text in embedded images.
 6. Assemble reading order and save the page checkpoint.
 
-After every page is committed, Helix records indent from block positions, then builds embedding units from the fused structure, lexes each structural text, and generates trigrams. A formula and a list item stay whole. An emphasized short line or a legal sigil can open a subsection. A unit follows the source element or subsection and is split only when that text exceeds the embedding context limit, and then only on a line, sentence, or lexeme boundary. Embedding requests send those unit texts. They do not send image bytes.
+After every page is committed, Helix records indent from block positions, then builds embedding units from the fused structure, lexes each structural text, and generates trigrams. Chat and email screenshots are segmented into party-separated messages before those units are built. A formula, a list item, and a message stay whole. An emphasized short line or a legal sigil can open a subsection. A unit follows the source element or subsection and is split only when that text exceeds the embedding context limit, and then only on a line, sentence, or lexeme boundary. Embedding requests send those unit texts. They do not send image bytes.
 
 `ExtractAsync` then reads those records back and returns the document. `ExtractStoredAsync` leaves the records in the store and returns a handle. The caller reads the collections from the handle and disposes it when finished.
 

@@ -17,7 +17,8 @@ public static class DocumentSources
         ImageSource.Open,
         ImageSource.Open,
         ImageSource.Open,
-        (_, _, _, _, _) => throw new HelixException(HelixErrorKind.UnsupportedFormat, "Supplied images require the image collection entry point.")
+        (_, _, _, _, _) => throw new HelixException(HelixErrorKind.UnsupportedFormat, "Supplied images require the image collection entry point."),
+        EmailSource.Open
     ];
 
     public static DocumentKind Detect(ReadOnlySpan<byte> data)
@@ -29,8 +30,10 @@ public static class DocumentSources
             return DocumentKind.Pdf;
         if (ImageSource.Detect(data) is { } image)
             return image;
+        if (EmailSource.LooksLikeEmail(data))
+            return DocumentKind.Email;
         throw new HelixException(HelixErrorKind.UnsupportedFormat,
-            "Supported document formats are DOCX, PDF, JPEG, PNG, TIFF, and SVG.");
+            "Supported document formats are DOCX, PDF, JPEG, PNG, TIFF, SVG, and EML.");
     }
 
     public static IDocumentSource Open(
@@ -50,5 +53,5 @@ public static class DocumentSources
 
     public static string Name(DocumentKind kind) => Names[(int)kind];
 
-    private static readonly string[] Names = ["docx", "pdf", "jpeg", "png", "tiff", "svg", "images"];
+    private static readonly string[] Names = ["docx", "pdf", "jpeg", "png", "tiff", "svg", "images", "eml"];
 }

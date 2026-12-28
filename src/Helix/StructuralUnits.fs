@@ -237,6 +237,17 @@ module StructuralUnits =
                     arrayOrEmpty block.Form.Fields |> Array.map fieldText
                 else [| lineText block |]
             | ElementType.FormField -> [| lineText block |]
+            | ElementType.Message ->
+                if Geometry.isNull block.Message then [| lineText block |]
+                else
+                    let party = textOf block.Message.Party
+                    let body = textOf block.Message.Body
+                    let stamp = textOf block.Message.Timestamp
+                    let text =
+                        if party.Length = 0 then body
+                        elif stamp.Length = 0 then party + ": " + body
+                        else party + " (" + stamp + "): " + body
+                    [| text |]
             | ElementType.Picture -> [| pictureText block |]
             | ElementType.Chart ->
                 if Geometry.isNull block.Chart || isNull block.Chart.Series || block.Chart.Series.Length = 0 then
@@ -545,7 +556,13 @@ module StructuralUnits =
         childrenOf block |> Array.iter (fun child -> visit ctx child (depth + 1))
 
     and private emitText (ctx: Context) (block: Block) (depth: int) =
-        emit ctx.PageNumber (idOf block ctx.PageNumber) block.ParentId block.ReadingOrder block.Type (languageOf block) (lineText block) ctx.Budget ctx.Count ctx.Output
+        let text =
+            if block.Type = ElementType.Message then
+                match textsOf block with
+                | [| value |] -> value
+                | values -> joinParts values
+            else lineText block
+        emit ctx.PageNumber (idOf block ctx.PageNumber) block.ParentId block.ReadingOrder block.Type (languageOf block) text ctx.Budget ctx.Count ctx.Output
         visitChildren ctx block depth
 
     and private emitList (ctx: Context) (block: Block) (depth: int) =
@@ -647,7 +664,8 @@ module StructuralUnits =
            emitDiagram   // Diagram
            emitForm      // Form
            emitText      // FormField
-           emitText |]   // Formula
+           emitText      // Formula
+           emitText |]   // Message
 
     let private headingLevel (block: Block) =
         if Geometry.isNull block.TextContent || block.TextContent.Level <= 0 then 1
@@ -768,6 +786,7 @@ module StructuralUnits =
                     if Geometry.isNull placed[start].Block.TextContent then 0
                     else placed[start].Block.TextContent.IndentLevel
                 while index < placed.Length
+                      && placed[index].Block.Type <> ElementType.Message
                       && (match sectionLevel placed[index].Block with
                           | Some next when next <= level -> false
                           | _ ->

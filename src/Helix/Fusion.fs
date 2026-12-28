@@ -158,6 +158,7 @@ module Fusion =
                     Form = choose a.Form b.Form
                     TextContent = keepFormatting (choose a.TextContent b.TextContent) a.TextContent b.TextContent
                     Formula = choose a.Formula b.Formula
+                    Message = choose a.Message b.Message
                     Interpretation = if String.IsNullOrEmpty a.Interpretation then b.Interpretation else a.Interpretation
                     Children = if a.Children.Length > 0 then a.Children else b.Children } }
 
