@@ -10,6 +10,16 @@ open Helix.Adapters.Runtime
 open Helix.Adapters.Storage
 open Helix.Processing
 
+/// Result of a stored extraction. On success, <see cref="Extraction"/> reads committed records from disk.
+[<CLIMutable>]
+type HelixStoredResult =
+    { Extraction: HelixExtraction
+      Format: string
+      PageCount: int
+      Error: HelixError }
+
+    member this.Succeeded = isNull (box this.Error) && not (isNull this.Extraction)
+
 module private ExtractorSupport =
     let failure kind message : HelixResult =
         { Document = Unchecked.defaultof<HelixDocument>
@@ -69,6 +79,94 @@ module private ExtractorSupport =
                 return! Pipeline.run inference [||] snapshot cfg checkpoint ct
             })
 
+    let storedFailure (error: HelixError) : HelixStoredResult =
+        { Extraction = Unchecked.defaultof<HelixExtraction>
+          Format = ""
+          PageCount = 0
+          Error = error }
+
+    let stored (inference: InferenceRuntime) (input: byte[]) (images: PageImage[]) config (ct: CancellationToken) =
+        task {
+            try
+                let cfg = Validation.snapshot config
+                let context = ExtractionContext(KeepStoreOpen = true, Materialize = false)
+                let! result = Pipeline.runWith inference context input images cfg null ct
+                if result.Succeeded && not (isNull context.Extraction) then
+                    return
+                        { Extraction = context.Extraction
+                          Format = context.Format
+                          PageCount = context.PageCount
+                          Error = Unchecked.defaultof<HelixError> }
+                else
+                    return storedFailure result.Error
+            with
+            | :? HelixException as ex ->
+                return storedFailure { Kind = ex.Kind; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            | :? OperationCanceledException ->
+                return storedFailure { Kind = HelixErrorKind.Canceled; Message = "The extraction was canceled."; Checkpoint = [||]; RecoveryId = "" }
+            | :? ArgumentException as ex ->
+                return storedFailure { Kind = HelixErrorKind.InvalidConfiguration; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            | :? IOException as ex ->
+                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            | :? UnauthorizedAccessException as ex ->
+                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+        }
+
+    let storedGuard (action: unit -> Task<HelixStoredResult>) : Task<HelixStoredResult> =
+        task {
+            try
+                return! action ()
+            with
+            | :? HelixException as ex ->
+                return storedFailure { Kind = ex.Kind; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            | :? OperationCanceledException ->
+                return storedFailure { Kind = HelixErrorKind.Canceled; Message = "The extraction was canceled."; Checkpoint = [||]; RecoveryId = "" }
+            | :? ArgumentException as ex ->
+                return storedFailure { Kind = HelixErrorKind.InvalidConfiguration; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            | :? IOException as ex ->
+                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            | :? UnauthorizedAccessException as ex ->
+                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+        }
+
+    let storedStream (inference: InferenceRuntime) (input: Stream) config (ct: CancellationToken) =
+        storedGuard (fun () ->
+            task {
+                if isNull input then
+                    raise (HelixException(HelixErrorKind.InvalidConfiguration, "Input stream is required."))
+                let cfg = Validation.snapshot config
+                let budget = SecurityBudget(cfg)
+                let! bytes = budget.ReadBoundedAsync(input, ct)
+                return! stored inference bytes null cfg ct
+            })
+
+    let storedPath (inference: InferenceRuntime) (file: string) config (ct: CancellationToken) =
+        storedGuard (fun () ->
+            task {
+                if String.IsNullOrWhiteSpace file then
+                    raise (HelixException(HelixErrorKind.InvalidConfiguration, "Input path is required."))
+                use input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true)
+                return! storedStream inference input config ct
+            })
+
+    let storedPages (inference: InferenceRuntime) (images: PageImage[]) config (ct: CancellationToken) =
+        storedGuard (fun () ->
+            task {
+                if isNull images || images.Length = 0 then
+                    raise (HelixException(HelixErrorKind.InvalidConfiguration, "At least one page image is required."))
+                let cfg = Validation.snapshot config
+                let budget = SecurityBudget(cfg)
+                budget.CheckPages images.Length
+                let mutable total = 0L
+                for image in images do
+                    if Geometry.isNull image || isNull image.Bytes then
+                        raise (HelixException(HelixErrorKind.InvalidConfiguration, "Page images cannot contain null data."))
+                    total <- total + image.Bytes.LongLength
+                    budget.CheckInput total
+                let snapshot = images |> Array.map (fun image -> { image with Bytes = Array.copy image.Bytes })
+                return! stored inference [||] snapshot cfg ct
+            })
+
     let resume (inference: InferenceRuntime) (recoveryId: string) config (ct: CancellationToken) =
         guard (fun () ->
             task {
@@ -121,6 +219,31 @@ type HelixExtractor() =
     member _.ExtractAsync(pages: PageImage[], config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.pages inference pages config null cancellationToken
+
+    /// Extracts a document and leaves pages, units, lexemes, and trigrams in the invocation store.
+    member _.ExtractStoredAsync(stream: Stream, config: HelixConfiguration) : Task<HelixStoredResult> =
+        throwIfDisposed ()
+        ExtractorSupport.storedStream inference stream config CancellationToken.None
+
+    member _.ExtractStoredAsync(stream: Stream, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixStoredResult> =
+        throwIfDisposed ()
+        ExtractorSupport.storedStream inference stream config cancellationToken
+
+    member _.ExtractStoredAsync(path: string, config: HelixConfiguration) : Task<HelixStoredResult> =
+        throwIfDisposed ()
+        ExtractorSupport.storedPath inference path config CancellationToken.None
+
+    member _.ExtractStoredAsync(path: string, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixStoredResult> =
+        throwIfDisposed ()
+        ExtractorSupport.storedPath inference path config cancellationToken
+
+    member _.ExtractStoredAsync(pages: PageImage[], config: HelixConfiguration) : Task<HelixStoredResult> =
+        throwIfDisposed ()
+        ExtractorSupport.storedPages inference pages config CancellationToken.None
+
+    member _.ExtractStoredAsync(pages: PageImage[], config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixStoredResult> =
+        throwIfDisposed ()
+        ExtractorSupport.storedPages inference pages config cancellationToken
 
     member _.ExtractResumableAsync(stream: Stream, config: HelixConfiguration, checkpoint: byte[]) : Task<HelixResult> =
         throwIfDisposed ()

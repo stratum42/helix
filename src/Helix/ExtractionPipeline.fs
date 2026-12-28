@@ -984,21 +984,37 @@ module Pipeline =
                         for page in pages do
                             let pageUnits = embedded |> Array.filter (fun unit -> unit.PageNumber = page.Number)
                             do! records.PutAsync(StoreKeys.Units page.Number, pageUnits, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
-                    let! telemetry = records.ReadAllAsync("telemetry/", StoreJson.Default.InferenceTelemetry, runtime.Token)
-                    let! recovery = records.ReadAllAsync("recovery/", StoreJson.Default.RecoveryEvent, runtime.Token)
+                    context.Format <- document.Format
+                    context.PageCount <- pages.Length
                     do! records.FlushAsync(runtime.Token)
-                    outcome <-
-                        { Document =
-                            { Format = document.Format
-                              Pages = pages
-                              Relationships = relationships pages
-                              Embeddings = embedded
-                              Lexemes = lexemes
-                              Trigrams = trigrams
-                              Inference = telemetry
-                              Recovery = recovery
-                              CallbackFailures = services.CallbackFailures }
-                          Error = Unchecked.defaultof<HelixError> }
+                    if context.Materialize then
+                        let! telemetry = records.ReadAllAsync("telemetry/", StoreJson.Default.InferenceTelemetry, runtime.Token)
+                        let! recovery = records.ReadAllAsync("recovery/", StoreJson.Default.RecoveryEvent, runtime.Token)
+                        outcome <-
+                            { Document =
+                                { Format = document.Format
+                                  Pages = pages
+                                  Relationships = relationships pages
+                                  Embeddings = embedded
+                                  Lexemes = lexemes
+                                  Trigrams = trigrams
+                                  Inference = telemetry
+                                  Recovery = recovery
+                                  CallbackFailures = services.CallbackFailures }
+                              Error = Unchecked.defaultof<HelixError> }
+                    else
+                        outcome <-
+                            { Document =
+                                { Format = document.Format
+                                  Pages = [||]
+                                  Relationships = [||]
+                                  Embeddings = [||]
+                                  Lexemes = [||]
+                                  Trigrams = [||]
+                                  Inference = [||]
+                                  Recovery = [||]
+                                  CallbackFailures = services.CallbackFailures }
+                              Error = Unchecked.defaultof<HelixError> }
                 with ex ->
                     let actual =
                         match runtime.Failure with
@@ -1118,8 +1134,8 @@ module Pipeline =
                             context.Extraction <-
                                 new HelixExtraction(
                                     store,
-                                    result.Document.Format,
-                                    result.Document.Pages.Length,
+                                    context.Format,
+                                    context.PageCount,
                                     config.Storage.RetainAfterSuccess)
                         else
                             do! closeStore store (not config.Storage.RetainAfterSuccess)
