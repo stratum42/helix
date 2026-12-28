@@ -430,7 +430,7 @@ internal sealed class WordExtractor
         }
 
         ImageContent? image = null;
-        if (bytes is { Length: > 0 } && IncludeImages())
+        if (bytes is { Length: > 0 })
         {
             var info = ImageHeaders.Read(bytes, mediaType);
             if (info.Width > 0 && info.Height > 0)

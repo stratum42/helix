@@ -491,37 +491,34 @@ internal sealed class PdfExtractor
     {
         var bounds = ToTopLeft(image.BoundingBox, page);
         ImageContent? content = null;
-        if (IncludeImages())
+        byte[]? encoded = null;
+        var mediaType = "application/octet-stream";
+        if (image.TryGetPng(out var png) && png is { Length: > 0 })
         {
-            byte[]? encoded = null;
-            var mediaType = "application/octet-stream";
-            if (image.TryGetPng(out var png) && png is { Length: > 0 })
-            {
-                encoded = png;
-                mediaType = "image/png";
-            }
-            else if (image.TryGetBytesAsMemory(out var raw) && raw.Length > 0)
-            {
-                encoded = raw.ToArray();
-                mediaType = ImageHeaders.Read(encoded, null).MediaType;
-            }
+            encoded = png;
+            mediaType = "image/png";
+        }
+        else if (image.TryGetBytesAsMemory(out var raw) && raw.Length > 0)
+        {
+            encoded = raw.ToArray();
+            mediaType = ImageHeaders.Read(encoded, null).MediaType;
+        }
 
-            if (encoded is { Length: > 0 })
+        if (encoded is { Length: > 0 })
+        {
+            var info = ImageHeaders.Read(encoded, mediaType);
+            var width = info.Width > 0 ? info.Width : image.WidthInSamples;
+            var height = info.Height > 0 ? info.Height : image.HeightInSamples;
+            if (width > 0 && height > 0)
+                _budget.CheckImage(width, height);
+            content = new ImageContent
             {
-                var info = ImageHeaders.Read(encoded, mediaType);
-                var width = info.Width > 0 ? info.Width : image.WidthInSamples;
-                var height = info.Height > 0 ? info.Height : image.HeightInSamples;
-                if (width > 0 && height > 0)
-                    _budget.CheckImage(width, height);
-                content = new ImageContent
-                {
-                    Data = info.Data,
-                    MediaType = info.MediaType,
-                    Width = width,
-                    Height = height,
-                    AlternativeText = ""
-                };
-            }
+                Data = info.Data,
+                MediaType = info.MediaType,
+                Width = width,
+                Height = height,
+                AlternativeText = ""
+            };
         }
 
         return NativeBlocks.Create(
