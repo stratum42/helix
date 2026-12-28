@@ -4,7 +4,12 @@ using Helix.Adapters.Contracts;
 
 namespace Helix.Adapters.Storage;
 
+public sealed record StoredImage(int PageNumber, byte[] Bytes, string MediaType);
+
+public sealed record StoredInput(byte[] Document, StoredImage[]? Images);
+
 [JsonSourceGenerationOptions(IncludeFields = true)]
+[JsonSerializable(typeof(StoredInput))]
 [JsonSerializable(typeof(StoreManifest))]
 [JsonSerializable(typeof(Page))]
 [JsonSerializable(typeof(HelixDocument))]

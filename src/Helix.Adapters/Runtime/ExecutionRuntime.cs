@@ -19,6 +19,9 @@ public sealed class ExecutionRuntime : IDisposable
     private int _activeCpu;
     private Exception? _failure;
     private bool _disposed;
+    private int _callbackFailures;
+
+    public int CallbackFailures => Volatile.Read(ref _callbackFailures);
 
     private sealed record MemoryWaiter(long Bytes, TaskCompletionSource Completion);
 
@@ -298,12 +301,20 @@ public sealed class ExecutionRuntime : IDisposable
 
     private void Trace(string stage, int page, long queued, long started)
     {
-        _trace?.Invoke(new ExecutionTrace(
-            stage,
-            page,
-            Stopwatch.GetElapsedTime(queued, started).TotalMilliseconds,
-            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            Volatile.Read(ref _activeCpu)));
+        if (_trace is null) return;
+        try
+        {
+            _trace(new ExecutionTrace(
+                stage,
+                page,
+                Stopwatch.GetElapsedTime(queued, started).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                Volatile.Read(ref _activeCpu)));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Interlocked.Increment(ref _callbackFailures);
+        }
     }
 
     public void Dispose()

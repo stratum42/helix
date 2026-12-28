@@ -45,7 +45,16 @@ module Checkpoint =
                   string config.MinimumNativeTextLength
                   (if isNull config.CustomSystemPrompt then "" else config.CustomSystemPrompt)
                   (sprintf "%A" config.InkColors)
-                  (sprintf "%A" config.Limits) ]
+                  (sprintf "%A" config.Limits)
+                  (if Geometry.isNull config.Embeddings then ""
+                   else
+                       sprintf "%s|%s|%d|%d"
+                           config.Embeddings.BaseUrl
+                           config.Embeddings.Model
+                           config.Embeddings.Dimensions
+                           config.Embeddings.MaxUnitTokens)
+                  (string config.GenerateLexemes)
+                  (string config.GenerateTrigrams) ]
         hash.AppendData(Text.Encoding.UTF8.GetBytes settings)
         Convert.ToHexString(hash.GetHashAndReset())
 
@@ -69,6 +78,24 @@ module Checkpoint =
                     JsonSerializer.SerializeToUtf8Bytes(
                         { Version = 2; Fingerprint = fingerprint; Pages = pages.Values |> Seq.toArray },
                         options))
+
+    let serializeFromStore (records: Helix.Adapters.Storage.RecordStore) (fingerprint: string) : System.Threading.Tasks.Task<byte[]> =
+        task {
+            let pages = ResizeArray<Page>()
+            let! stored = records.ReadAllAsync("page/", Helix.Adapters.Storage.StoreJson.Default.Page, System.Threading.CancellationToken.None)
+            for page in stored do
+                let! complete =
+                    records.ContainsAsync(
+                        Helix.Adapters.Storage.StoreKeys.Stage(page.Number, "complete"),
+                        System.Threading.CancellationToken.None)
+                if complete then pages.Add page
+            if pages.Count = 0 then return [||]
+            else
+                return
+                    JsonSerializer.SerializeToUtf8Bytes(
+                        { Version = 2; Fingerprint = fingerprint; Pages = pages.ToArray() },
+                        options)
+        }
 
     let restore (data: byte[]) (expected: string) (validPages: Set<int>) : Page[] =
         if isNull data || data.Length = 0 then [||]

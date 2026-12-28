@@ -11,6 +11,7 @@ open Helix.Adapters.Imaging
 open Helix.Adapters.Language
 open Helix.Adapters.Ocr
 open Helix.Adapters.Runtime
+open Helix.Adapters.Storage
 open Helix.Adapters.Vision
 
 module Pipeline =
@@ -688,7 +689,8 @@ module Pipeline =
         let bounded = min pixels (float config.MaxPagePixels)
         int64 (bounded * 4.0 * 5.0) + 1024L * 1024L
 
-    let run
+    let runAttempt
+        (context: ExtractionContext)
         (input: byte[])
         (supplied: PageImage[])
         (config: HelixConfiguration)
@@ -719,14 +721,48 @@ module Pipeline =
                         else supplied |> Array.map (fun image -> image.Bytes)
                     let fingerprint = Checkpoint.fingerprint parts config
                     let valid = source.Pages |> Seq.map (fun p -> p.Number) |> Set.ofSeq
+                    let records =
+                        match context.Store with
+                        | null ->
+                            raise (HelixException(HelixErrorKind.StorageFailure, "The extraction store is not open."))
+                        | value -> value
+                    let journal = PageJournal(records)
+                    let! manifest = records.GetAsync(StoreKeys.Manifest, StoreJson.Default.StoreManifest, runtime.Token)
+                    if isNull (box manifest) then
+                        do! records.PutAsync(StoreKeys.Manifest, StoreManifest(records.Id, fingerprint, DateTimeOffset.UtcNow, false), StoreJson.Default.StoreManifest, runtime.Token)
+                        let images =
+                            if isNull supplied then null
+                            else supplied |> Array.map (fun image -> StoredImage(image.PageNumber, image.Bytes, image.MediaType))
+                        do! records.PutAsync("input", StoredInput(input, images), StoreJson.Default.StoredInput, runtime.Token)
+                    elif manifest.Fingerprint <> fingerprint then
+                        raise (HelixException(HelixErrorKind.InvalidConfiguration, "Recovery data does not match the document or configuration."))
+
                     let restored = Checkpoint.restore checkpoint fingerprint valid
-                    store <- Checkpoint.Store(fingerprint, restored)
+                    for page in restored do
+                        let! exists = journal.RestoreAsync(page.Number, runtime.Token)
+                        if not exists then
+                            do! journal.CommitPageAsync(page, runtime.Token)
+                            do! journal.CompleteAsync(page.Number, runtime.Token)
+                    for descriptor in source.Pages do
+                        let! _ = journal.RestoreAsync(descriptor.Number, runtime.Token)
+                        ()
+                    store <- Checkpoint.Store(fingerprint, [||])
                     let checkpoints = store
                     let document = source
                     let preprocessor = ImagePreprocessor(config, runtime)
                     let pipeline = PipelineStages<PageWork>(runtime, (fun work -> work.Dispose()))
 
-                    let add name (action: PageWork -> Task) = pipeline.Add(name, action) |> ignore
+                    let add name (action: PageWork -> Task) =
+                        pipeline.Add(
+                            name,
+                            fun work ->
+                                task {
+                                    match context.StageHook with
+                                    | null -> ()
+                                    | hook -> do! hook.Invoke(name, document.Pages[work.Index].Number, runtime.Token)
+                                    do! action work
+                                } :> Task)
+                        |> ignore
 
                     add "load" (fun work ->
                         task {
@@ -793,8 +829,9 @@ module Pipeline =
                                   Width = descriptor.Width
                                   Height = descriptor.Height
                                   Blocks = Fusion.identify descriptor.Number bounded }
+                            do! journal.CommitPageAsync(page, runtime.Token)
+                            do! journal.CompleteAsync(page.Number, runtime.Token)
                             work.Result <- page
-                            checkpoints.Save page
                         })
 
                     do!
@@ -803,9 +840,8 @@ module Pipeline =
                                 task {
                                     for descriptor in document.Pages do
                                         runtime.Token.ThrowIfCancellationRequested()
-                                        match checkpoints.TryGet descriptor.Number with
-                                        | ValueSome _ -> ()
-                                        | ValueNone ->
+                                        if journal.IsCompleted descriptor.Number then ()
+                                        else
                                             let estimate = estimateMemory config document.Kind descriptor
                                             let! lease = runtime.AdmitPageAsync estimate
                                             let work = new PageWork(descriptor.Index)
@@ -823,17 +859,20 @@ module Pipeline =
                     | error -> Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw()
 
                     cancellationToken.ThrowIfCancellationRequested()
-                    let pages =
-                        document.Pages
-                        |> Seq.map (fun descriptor ->
-                            match checkpoints.TryGet descriptor.Number with
-                            | ValueSome page -> page
-                            | ValueNone ->
-                                raise (
-                                    HelixException(
-                                        HelixErrorKind.InternalFailure,
-                                        sprintf "Page %d did not produce a result." descriptor.Number)))
-                        |> Seq.toArray
+                    let! pages =
+                        task {
+                            let values = ResizeArray<Page>()
+                            for descriptor in document.Pages do
+                                let! page = journal.LoadAsync(descriptor.Number, runtime.Token)
+                                if isNull (box page) then
+                                    raise (
+                                        HelixException(
+                                            HelixErrorKind.InternalFailure,
+                                            sprintf "Page %d did not produce a result." descriptor.Number))
+                                values.Add page
+                            return values.ToArray()
+                        }
+                    do! records.FlushAsync(runtime.Token)
                     outcome <-
                         { Document =
                             { Format = document.Format
@@ -870,3 +909,135 @@ module Pipeline =
                 runtime.Dispose()
             return outcome
         }
+
+    let private closeStore (store: RecordStore) (delete: bool) : Task =
+        task {
+            if delete then do! store.DeleteStoreAsync()
+            else do! store.DisposeAsync()
+        }
+
+    /// Runs an extraction, restarting from committed storage after recoverable internal faults.
+    let runWith
+        (context: ExtractionContext)
+        (input: byte[])
+        (supplied: PageImage[])
+        (config: HelixConfiguration)
+        (checkpoint: byte[])
+        (cancellationToken: CancellationToken)
+        : Task<HelixResult> =
+        task {
+            use deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            if config.Resilience.ExtractionDeadline.HasValue then
+                deadline.CancelAfter(config.Resilience.ExtractionDeadline.Value)
+
+            let mutable store : RecordStore = Unchecked.defaultof<_>
+            let mutable result : HelixResult = Unchecked.defaultof<_>
+            try
+                try
+                    do! RecordStore.RemoveExpiredAsync(config.Storage, deadline.Token)
+                    let! opened =
+                        if String.IsNullOrEmpty context.RecoveryId then
+                            RecordStore.CreateAsync(config.Storage, deadline.Token)
+                        else
+                            RecordStore.OpenAsync(config.Storage, context.RecoveryId, deadline.Token)
+                    store <- opened
+                    context.Store <- opened
+
+                    let mutable finished = false
+                    while not finished do
+                        let! attempt = runAttempt context input supplied config checkpoint deadline.Token
+                        if attempt.Succeeded then
+                            result <- attempt
+                            finished <- true
+                        else
+                            let kind =
+                                if deadline.IsCancellationRequested && not cancellationToken.IsCancellationRequested then
+                                    HelixErrorKind.DeadlineExceeded
+                                else attempt.Error.Kind
+                            let action = RecoveryPolicy.For kind
+                            if action = RecoveryAction.Retry
+                               && context.Attempt < config.Resilience.RecoveryAttempts
+                               && not deadline.IsCancellationRequested then
+                                context.Attempt <- context.Attempt + 1
+                                let sequence = Interlocked.Increment(&context.RecoverySequence)
+                                let event =
+                                    { Stage = "extraction"
+                                      PageNumber = 0
+                                      Attempt = context.Attempt
+                                      Action = "restart-from-committed-state"
+                                      Reason = attempt.Error.Message }
+                                do! store.PutAsync(StoreKeys.Recovery sequence, event, StoreJson.Default.RecoveryEvent, CancellationToken.None)
+                                do! Task.Delay(TimeSpan.FromMilliseconds(float (50 * context.Attempt)), deadline.Token)
+                            else
+                                let retain = action <> RecoveryAction.Stop
+                                let! saved =
+                                    task {
+                                        if retain then
+                                            try
+                                                let! manifest = store.GetAsync(StoreKeys.Manifest, StoreJson.Default.StoreManifest, CancellationToken.None)
+                                                if isNull (box manifest) then return [||]
+                                                else return! Checkpoint.serializeFromStore store manifest.Fingerprint
+                                            with :? HelixException -> return [||]
+                                        else return [||]
+                                    }
+                                result <-
+                                    { Document = Unchecked.defaultof<HelixDocument>
+                                      Error =
+                                        { Kind = kind
+                                          Message =
+                                            if kind = HelixErrorKind.DeadlineExceeded then "The extraction deadline was exceeded."
+                                            else attempt.Error.Message
+                                          Checkpoint = saved
+                                          RecoveryId = if retain then store.Id else "" } }
+                                finished <- true
+
+                    if result.Succeeded then
+                        let! manifest = store.GetAsync(StoreKeys.Manifest, StoreJson.Default.StoreManifest, CancellationToken.None)
+                        do! store.PutAsync(StoreKeys.Manifest, StoreManifest(store.Id, manifest.Fingerprint, manifest.CreatedAt, true), StoreJson.Default.StoreManifest, CancellationToken.None)
+                        do! store.FlushAsync(CancellationToken.None)
+                        if context.KeepStoreOpen then
+                            context.Extraction <-
+                                new HelixExtraction(
+                                    store,
+                                    result.Document.Format,
+                                    result.Document.Pages.Length,
+                                    config.Storage.RetainAfterSuccess)
+                        else
+                            do! closeStore store (not config.Storage.RetainAfterSuccess)
+                    else
+                        let retain = not (String.IsNullOrEmpty result.Error.RecoveryId)
+                        if retain then
+                            try
+                                do! store.FlushAsync(CancellationToken.None)
+                            with :? HelixException -> ()
+                        do! closeStore store (not retain)
+                with ex ->
+                    let kind =
+                        if deadline.IsCancellationRequested && not cancellationToken.IsCancellationRequested then
+                            HelixErrorKind.DeadlineExceeded
+                        else RecoveryPolicy.Classify ex
+                    let retain = not (obj.ReferenceEquals(store, null)) && RecoveryPolicy.For kind <> RecoveryAction.Stop
+                    if not (obj.ReferenceEquals(store, null)) then
+                        try
+                            do! closeStore store (not retain)
+                        with :? HelixException -> ()
+                    result <-
+                        { Document = Unchecked.defaultof<HelixDocument>
+                          Error =
+                            { Kind = kind
+                              Message = ex.Message
+                              Checkpoint = [||]
+                              RecoveryId = if retain then store.Id else "" } }
+            finally
+                ()
+            return result
+        }
+
+    let run
+        (input: byte[])
+        (supplied: PageImage[])
+        (config: HelixConfiguration)
+        (checkpoint: byte[])
+        (cancellationToken: CancellationToken)
+        : Task<HelixResult> =
+        runWith (ExtractionContext()) input supplied config checkpoint cancellationToken
