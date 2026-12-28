@@ -142,7 +142,7 @@ internal sealed class Lexicon : ILexicon
             end--;
         if (start > end)
             return "";
-        return trimmed[start..(end + 1)].Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        return Helix.Unicode.nfc(trimmed[start..(end + 1)]).ToLowerInvariant();
     }
 
     private static bool IsPunctuation(char value) =>

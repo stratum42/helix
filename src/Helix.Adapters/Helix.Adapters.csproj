@@ -26,6 +26,7 @@
     <PackageReference Include="Svg.Skia" Version="6.0.0" />
     <PackageReference Include="Tabula" Version="1.0.1" />
     <PackageReference Include="Tesseract.CrossPlatform" Version="5.5.2.200" />
+    <PackageReference Include="ZoneTree" Version="2.2.9" />
   </ItemGroup>
 
   <ItemGroup>

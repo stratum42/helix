@@ -838,7 +838,13 @@ module Pipeline =
                         { Document =
                             { Format = document.Format
                               Pages = pages
-                              Relationships = relationships pages }
+                              Relationships = relationships pages
+                              Embeddings = [||]
+                              Lexemes = [||]
+                              Trigrams = [||]
+                              Inference = [||]
+                              Recovery = [||]
+                              CallbackFailures = 0 }
                           Error = Unchecked.defaultof<HelixError> }
                 with ex ->
                     let actual =
@@ -857,7 +863,7 @@ module Pipeline =
                     let saved = if obj.ReferenceEquals(store, null) then [||] else store.Serialize()
                     outcome <-
                         { Document = Unchecked.defaultof<HelixDocument>
-                          Error = { Kind = kind; Message = message; Checkpoint = saved } }
+                          Error = { Kind = kind; Message = message; Checkpoint = saved; RecoveryId = "" } }
             finally
                 if not (obj.ReferenceEquals(source, null)) then source.Dispose()
                 (services :> IDisposable).Dispose()

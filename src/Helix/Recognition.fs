@@ -14,7 +14,7 @@ module Recognition =
         Regex(@"^(.*\d.*|[^@\s]+@[^@\s]+\.[^@\s]+|https?://.*|www\..*)$", RegexOptions.Compiled ||| RegexOptions.IgnoreCase)
 
     let private splitPunctuation (text: string) =
-        let value = text.Normalize(NormalizationForm.FormC)
+        let value = Unicode.nfc text
         let mutable start = 0
         let mutable finish = value.Length
         while start < finish && not (Char.IsLetterOrDigit value[start]) do
@@ -94,7 +94,7 @@ module Recognition =
                 let entries = group.ToArray()
                 let scored =
                     entries
-                    |> Array.groupBy (fun (t, _) -> t.Text.Normalize(NormalizationForm.FormC))
+                    |> Array.groupBy (fun (t, _) -> Unicode.nfc t.Text)
                     |> Array.map (fun (text, same) ->
                         let best = same |> Array.maxBy (fun (t, _) -> t.Confidence) |> fst
                         let _, core, _ = splitPunctuation text

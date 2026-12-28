@@ -6,6 +6,7 @@
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="Unicode.fs" />
     <Compile Include="Domain.fs" />
     <Compile Include="Configuration.fs" />
   </ItemGroup>

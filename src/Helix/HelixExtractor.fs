@@ -10,7 +10,7 @@ open Helix.Processing
 module private ExtractorSupport =
     let failure kind message : HelixResult =
         { Document = Unchecked.defaultof<HelixDocument>
-          Error = { Kind = kind; Message = message; Checkpoint = [||] } }
+          Error = { Kind = kind; Message = message; Checkpoint = [||]; RecoveryId = "" } }
 
     let guard (action: unit -> Task<HelixResult>) : Task<HelixResult> =
         task {

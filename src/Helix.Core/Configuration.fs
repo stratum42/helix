@@ -78,6 +78,57 @@ type PageImage =
       MediaType: string }
 
 [<CLIMutable>]
+type EmbeddingEndpoint =
+    { BaseUrl: string
+      ApiKey: string
+      Model: string
+      Dimensions: int
+      MaxUnitTokens: int
+      BatchSize: int
+      Timeout: TimeSpan }
+
+    static member Default =
+        { BaseUrl = ""
+          ApiKey = ""
+          Model = ""
+          Dimensions = 2048
+          MaxUnitTokens = 512
+          BatchSize = 16
+          Timeout = TimeSpan.FromSeconds(60.0) }
+
+[<CLIMutable>]
+type StorageSettings =
+    { Directory: string
+      MaxDiskBytes: int64
+      RetainAfterSuccess: bool
+      RetentionPeriod: TimeSpan }
+
+    static member Default =
+        { Directory = IO.Path.Combine(IO.Path.GetTempPath(), "helix")
+          MaxDiskBytes = 10L * 1024L * 1024L * 1024L
+          RetainAfterSuccess = false
+          RetentionPeriod = TimeSpan.FromDays 7.0 }
+
+[<CLIMutable>]
+type ResilienceSettings =
+    { RetryLimit: int
+      InitialRetryDelay: TimeSpan
+      MaxRetryDelay: TimeSpan
+      CircuitFailureThreshold: int
+      CircuitOpenDuration: TimeSpan
+      RecoveryAttempts: int
+      ExtractionDeadline: Nullable<TimeSpan> }
+
+    static member Default =
+        { RetryLimit = 2
+          InitialRetryDelay = TimeSpan.FromMilliseconds 200.0
+          MaxRetryDelay = TimeSpan.FromSeconds 10.0
+          CircuitFailureThreshold = 5
+          CircuitOpenDuration = TimeSpan.FromSeconds 30.0
+          RecoveryAttempts = 2
+          ExtractionDeadline = Nullable() }
+
+[<CLIMutable>]
 type HelixConfiguration =
     { PrimaryVision: VisionEndpoint
       SecondaryVision: VisionEndpoint
@@ -103,7 +154,13 @@ type HelixConfiguration =
       IncludeFigureImages: Nullable<bool>
       MaxMemoryBytes: int64
       MaxPages: int
-      Trace: Action<ExecutionTrace> }
+      Trace: Action<ExecutionTrace>
+      Embeddings: EmbeddingEndpoint
+      GenerateLexemes: bool
+      GenerateTrigrams: bool
+      Storage: StorageSettings
+      Resilience: ResilienceSettings
+      InferenceTelemetry: Action<InferenceTelemetry> }
 
     static member Default =
         { PrimaryVision = Unchecked.defaultof<VisionEndpoint>
@@ -130,4 +187,10 @@ type HelixConfiguration =
           IncludeFigureImages = Nullable()
           MaxMemoryBytes = 1024L * 1024L * 1024L
           MaxPages = 2000
-          Trace = null }
+          Trace = null
+          Embeddings = Unchecked.defaultof<EmbeddingEndpoint>
+          GenerateLexemes = true
+          GenerateTrigrams = true
+          Storage = StorageSettings.Default
+          Resilience = ResilienceSettings.Default
+          InferenceTelemetry = null }

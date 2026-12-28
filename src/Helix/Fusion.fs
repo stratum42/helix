@@ -54,7 +54,7 @@ module Fusion =
     let normalizeText (text: string) =
         if isNull text then ""
         else
-            text.Normalize(Text.NormalizationForm.FormC).Trim().ToLowerInvariant()
+            (Unicode.nfc text).Trim().ToLowerInvariant()
 
     /// Normalized edit distance in [0, 1], bounded for long inputs.
     let distance (a: string) (b: string) =

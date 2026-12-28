@@ -240,11 +240,107 @@ type ElementRelationship =
       From: string
       To: string }
 
+type LexemeKind =
+    | Word = 0
+    | Number = 1
+    | Date = 2
+    | Email = 3
+    | Url = 4
+    | Identifier = 5
+
+/// A structural unit and its text embedding. Offsets are UTF-16 positions within the source element's text.
+[<CLIMutable>]
+type EmbeddingUnit =
+    { Id: string
+      ElementId: string
+      ParentId: string
+      PageNumber: int
+      ReadingOrder: int
+      Kind: ElementType
+      PartIndex: int
+      PartCount: int
+      Language: string
+      Start: int
+      Length: int
+      Text: string
+      TokenEstimate: int
+      Vector: float32[]
+      Dimensions: int
+      Model: string }
+
+[<CLIMutable>]
+type Lexeme =
+    { ElementId: string
+      PageNumber: int
+      ReadingOrder: int
+      Kind: LexemeKind
+      Surface: string
+      Normalized: string
+      Language: string
+      Start: int
+      Length: int
+      InDictionary: bool
+      Components: string[] }
+
+[<CLIMutable>]
+type Trigram =
+    { ElementId: string
+      PageNumber: int
+      ReadingOrder: int
+      Value: string
+      Start: int }
+
+type InferenceKind =
+    | Vision = 0
+    | Embedding = 1
+
+type CircuitState =
+    | Closed = 0
+    | Open = 1
+    | HalfOpen = 2
+
+/// One attempt to call a remote inference endpoint. Contains no document content or credentials.
+[<CLIMutable>]
+type InferenceTelemetry =
+    { Sequence: int64
+      Kind: InferenceKind
+      Endpoint: string
+      Model: string
+      RequestId: string
+      Attempt: int
+      StatusCode: int
+      Succeeded: bool
+      DurationMilliseconds: float
+      QueueMilliseconds: float
+      RequestBytes: int64
+      ResponseBytes: int64
+      InputCount: int
+      InputTokens: int64
+      OutputTokens: int64
+      Dimensions: int
+      WillRetry: bool
+      Circuit: CircuitState
+      Error: string }
+
+[<CLIMutable>]
+type RecoveryEvent =
+    { Stage: string
+      PageNumber: int
+      Attempt: int
+      Action: string
+      Reason: string }
+
 [<CLIMutable>]
 type HelixDocument =
     { Format: string
       Pages: Page[]
-      Relationships: ElementRelationship[] }
+      Relationships: ElementRelationship[]
+      Embeddings: EmbeddingUnit[]
+      Lexemes: Lexeme[]
+      Trigrams: Trigram[]
+      Inference: InferenceTelemetry[]
+      Recovery: RecoveryEvent[]
+      CallbackFailures: int }
 
 type HelixErrorKind =
     | ZipBombRejection = 0
@@ -254,12 +350,17 @@ type HelixErrorKind =
     | InternalFailure = 4
     | InvalidConfiguration = 5
     | Canceled = 6
+    | EmbeddingEndpointFailure = 7
+    | StorageFailure = 8
+    | DeadlineExceeded = 9
+    | CircuitOpen = 10
 
 [<CLIMutable>]
 type HelixError =
     { Kind: HelixErrorKind
       Message: string
-      Checkpoint: byte[] }
+      Checkpoint: byte[]
+      RecoveryId: string }
 
 [<CLIMutable>]
 type HelixResult =
