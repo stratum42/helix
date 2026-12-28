@@ -19,6 +19,8 @@ Pages pass through six stages connected by bounded channels:
 5. Encode and interpret figures and recognize text in embedded images.
 6. Assemble reading order and save the page checkpoint.
 
+After every page is committed, Helix builds embedding units from the fused structure, lexes each structural text, and generates trigrams. A unit follows the source element or subsection and is split only when that text exceeds the embedding context limit, and then only on a line, sentence, or lexeme boundary. Embedding requests send those unit texts. They do not send image bytes.
+
 A page must acquire a page slot and a memory reservation before entering the pipeline. It releases both after its checkpoint is saved or when processing fails. Backpressure stops the producer when downstream queues are full.
 
 ## Execution parallelism

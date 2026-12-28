@@ -7,10 +7,17 @@ open System.Text
 open Helix
 open Helix.Adapters.Language
 
-/// Builds structure-preserving embedding units from a fused page.
+/// Builds structure-preserving embedding units from fused document structure.
+/// Unit length follows the source element or subsection. A fixed token window is not used.
 module StructuralUnits =
-    let private defaultBudget = 512
+    let private defaultContext = 128000
     let private maxDepth = 16
+    let private legalOpener =
+        Text.RegularExpressions.Regex(
+            @"^\s*(?:(§+)\s*(\d+)|(chapter|part|title|article|section|annex|schedule)\s+([0-9]+|[ivxlcdm]+)|(\d+(?:\.\d+)+)\s+\S)",
+            Text.RegularExpressions.RegexOptions.IgnoreCase
+            ||| Text.RegularExpressions.RegexOptions.CultureInvariant
+            ||| Text.RegularExpressions.RegexOptions.Compiled)
 
     let private arrayOrEmpty (values: 'T[]) = if isNull values then [||] else values
 
@@ -36,8 +43,8 @@ module StructuralUnits =
         if scalars <= 0 then 0
         else max 1 ((scalars + 1) / 2)
 
-    let private budgetOf (maxTokens: int) =
-        if maxTokens <= 0 then defaultBudget else maxTokens
+    let private contextOf (maxContextTokens: int) =
+        if maxContextTokens <= 0 then defaultContext else maxContextTokens
 
     let private appendJoin (builder: StringBuilder) (value: string) =
         let text = textOf value |> fun t -> t.Trim()
@@ -49,6 +56,15 @@ module StructuralUnits =
         let builder = StringBuilder()
         for part in parts do
             appendJoin builder part
+        builder.ToString()
+
+    let private joinLines (parts: string[]) =
+        let builder = StringBuilder()
+        for part in parts do
+            let text = textOf part |> fun value -> value.Trim()
+            if text.Length > 0 then
+                if builder.Length > 0 then builder.Append('\n') |> ignore
+                builder.Append(text) |> ignore
         builder.ToString()
 
     let private lineText (block: Block) =
@@ -583,15 +599,139 @@ module StructuralUnits =
            emitForm      // Form
            emitText |]   // FormField
 
-    /// Builds one embedding unit per structural element, splitting only inside an oversized element.
-    let build (maxTokens: int) (page: Page) : EmbeddingUnit[] =
+    let private headingLevel (block: Block) =
+        if Geometry.isNull block.TextContent || block.TextContent.Level <= 0 then 1
+        else block.TextContent.Level
+
+    let private legalLevel (text: string) =
+        let value = textOf text
+        if value.Length = 0 then None
+        else
+            let lineEnd = value.IndexOfAny([| '\r'; '\n' |])
+            let line = if lineEnd < 0 then value else value.Substring(0, lineEnd)
+            let matched = legalOpener.Match line
+            if not matched.Success then None
+            elif matched.Groups[1].Success then Some 2
+            elif matched.Groups[3].Success then
+                match matched.Groups[3].Value.ToLowerInvariant() with
+                | "chapter" | "part" | "title" -> Some 1
+                | _ -> Some 2
+            elif matched.Groups[5].Success then
+                let dots = matched.Groups[5].Value |> Seq.filter ((=) '.') |> Seq.length
+                Some(2 + dots)
+            else None
+
+    /// Heading level, or a legal article/section opener. Numbered clauses stay inside the current subsection.
+    let private sectionLevel (block: Block) =
+        if Geometry.isNull block then None
+        elif block.Type = ElementType.Heading then Some(headingLevel block)
+        elif block.Type = ElementType.Paragraph || block.Type = ElementType.ListItem then legalLevel (lineText block)
+        else None
+
+    let rec private collectSectionText (block: Block) (depth: int) (lines: ResizeArray<string>) =
+        if depth <= maxDepth && not (Geometry.isNull block) then
+            match block.Type with
+            | ElementType.Table when arrayOrEmpty block.Cells |> Array.exists (fun cell -> not (Geometry.isNull cell)) ->
+                for cell in arrayOrEmpty block.Cells do
+                    if not (Geometry.isNull cell) then
+                        let own = cellOwnText cell
+                        if own.Length > 0 then lines.Add own
+                        arrayOrEmpty cell.Content |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+                arrayOrEmpty block.Children |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+            | ElementType.Form when not (Geometry.isNull block.Form) ->
+                arrayOrEmpty block.Form.Fields
+                |> Array.iter (fun field ->
+                    if not (Geometry.isNull field) then
+                        let text = fieldText field
+                        if text.Length > 0 then lines.Add text)
+                childrenOf block |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+            | _ ->
+                textsOf block |> Array.iter (fun text -> if not (String.IsNullOrWhiteSpace text) then lines.Add text)
+                childrenOf block |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+
+    let private sectionText (blocks: Block[]) =
+        let lines = ResizeArray<string>()
+        for block in blocks do
+            collectSectionText block 0 lines
+        joinLines (lines.ToArray())
+
+    type private Placed =
+        { PageNumber: int
+          Block: Block }
+
+    let private topLevel (pages: Page[]) =
+        [| for page in pages do
+            if not (Geometry.isNull page) && not (isNull page.Blocks) then
+                for block in page.Blocks do
+                    if not (Geometry.isNull block) then
+                        yield { PageNumber = page.Number; Block = block } |]
+
+    let private emitSections (maxContextTokens: int) (pages: Page[]) (output: ResizeArray<EmbeddingUnit>) =
+        let placed = topLevel pages
+        let mutable index = 0
+        while index < placed.Length do
+            match sectionLevel placed[index].Block with
+            | None -> index <- index + 1
+            | Some level ->
+                let start = index
+                index <- index + 1
+                while index < placed.Length
+                      && (match sectionLevel placed[index].Block with
+                          | Some next when next <= level -> false
+                          | _ -> true) do
+                    index <- index + 1
+                let members = placed[start .. index - 1]
+                if members.Length > 1 then
+                    let head = members[0]
+                    let text = sectionText (members |> Array.map (fun item -> item.Block))
+                    let id = idOf head.Block head.PageNumber
+                    let before = output.Count
+                    emit
+                        head.PageNumber
+                        id
+                        head.Block.ParentId
+                        head.Block.ReadingOrder
+                        ElementType.Heading
+                        (languageOf head.Block)
+                        text
+                        (contextOf maxContextTokens)
+                        output
+                    for i in before .. output.Count - 1 do
+                        let unit = output[i]
+                        let unitId =
+                            if unit.PartCount = 1 then id + ":section"
+                            else sprintf "%s:section:%d" id unit.PartIndex
+                        output[i] <- { unit with Id = unitId; ElementId = id }
+
+    /// Builds one embedding unit per structural element on a page.
+    /// A unit is split only when that element exceeds the embedding context limit,
+    /// and then only on line, sentence, or lexeme boundaries.
+    let build (maxContextTokens: int) (page: Page) : EmbeddingUnit[] =
         if Geometry.isNull page || isNull page.Blocks then [||]
         else
             let output = ResizeArray<EmbeddingUnit>()
             let ctx =
                 { PageNumber = page.Number
-                  Budget = budgetOf maxTokens
+                  Budget = contextOf maxContextTokens
                   Output = output }
             for block in page.Blocks do
                 visit ctx block 0
+            output.ToArray()
+
+    /// Builds element units for every page, then one unit for each heading or legal subsection.
+    /// A subsection includes its heading and the following content up to the next heading of the same or higher rank,
+    /// including content that continues on a later page.
+    let buildDocument (maxContextTokens: int) (pages: Page[]) : EmbeddingUnit[] =
+        if isNull pages || pages.Length = 0 then [||]
+        else
+            let output = ResizeArray<EmbeddingUnit>()
+            for page in pages do
+                if not (Geometry.isNull page) && not (isNull page.Blocks) then
+                    let ctx =
+                        { PageNumber = page.Number
+                          Budget = contextOf maxContextTokens
+                          Output = output }
+                    for block in page.Blocks do
+                        visit ctx block 0
+            emitSections maxContextTokens pages output
             output.ToArray()

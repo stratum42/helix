@@ -6,6 +6,8 @@ open System.Threading
 open System.Threading.Tasks
 open Helix.Adapters.Contracts
 open Helix.Adapters.Inference
+open Helix.Adapters.Runtime
+open Helix.Adapters.Storage
 open Helix.Processing
 
 module private ExtractorSupport =
@@ -67,6 +69,20 @@ module private ExtractorSupport =
                 return! Pipeline.run inference [||] snapshot cfg checkpoint ct
             })
 
+    let resume (inference: InferenceRuntime) (recoveryId: string) config (ct: CancellationToken) =
+        guard (fun () ->
+            task {
+                if String.IsNullOrWhiteSpace recoveryId then
+                    raise (HelixException(HelixErrorKind.InvalidConfiguration, "Recovery identifier is required."))
+                let cfg = Validation.snapshot config
+                let! document, images = RecoveryInput.LoadAsync(cfg.Storage, recoveryId, ct)
+                let context = ExtractionContext(RecoveryId = recoveryId)
+                if isNull images then
+                    return! Pipeline.runWith inference context document null cfg null ct
+                else
+                    return! Pipeline.runWith inference context document images cfg null ct
+            })
+
 /// Public entry point. Each call is isolated and returns a complete document or one typed error.
 /// HTTP clients and circuit breakers are owned by the extractor and reused across calls.
 type HelixExtractor() =
@@ -121,6 +137,15 @@ type HelixExtractor() =
     member _.ExtractResumableAsync(pages: PageImage[], config: HelixConfiguration, checkpoint: byte[], cancellationToken: CancellationToken) : Task<HelixResult> =
         throwIfDisposed ()
         ExtractorSupport.pages inference pages config checkpoint cancellationToken
+
+    /// Continues a retained extraction from its recovery identifier and the original input stored with it.
+    member _.ResumeAsync(recoveryId: string, config: HelixConfiguration) : Task<HelixResult> =
+        throwIfDisposed ()
+        ExtractorSupport.resume inference recoveryId config CancellationToken.None
+
+    member _.ResumeAsync(recoveryId: string, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
+        throwIfDisposed ()
+        ExtractorSupport.resume inference recoveryId config cancellationToken
 
     interface IDisposable with
         member _.Dispose() =

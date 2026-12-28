@@ -79,7 +79,7 @@ module Validation =
 
     let private validateEmbeddingShape (value: EmbeddingEndpoint) =
         require (allowedDimensions.Contains value.Dimensions) "Embedding dimensions must be 256, 512, 768, 1024, 1536, or 2048."
-        require (value.MaxUnitTokens >= 1 && value.MaxUnitTokens <= 8192) "Embedding token budget must be between 1 and 8192."
+        require (value.MaxContextTokens >= 1 && value.MaxContextTokens <= 128000) "Embedding context limit must be between 1 and 128000."
         require (value.BatchSize >= 1 && value.BatchSize <= 256) "Embedding batch size must be between 1 and 256."
         require (value.Timeout > TimeSpan.Zero) "Embedding timeout must be positive."
 

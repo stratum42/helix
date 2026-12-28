@@ -52,7 +52,7 @@ module Checkpoint =
                            config.Embeddings.BaseUrl
                            config.Embeddings.Model
                            config.Embeddings.Dimensions
-                           config.Embeddings.MaxUnitTokens)
+                           config.Embeddings.MaxContextTokens)
                   (string config.GenerateLexemes)
                   (string config.GenerateTrigrams) ]
         hash.AppendData(Text.Encoding.UTF8.GetBytes settings)

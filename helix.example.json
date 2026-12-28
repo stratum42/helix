@@ -34,7 +34,7 @@
     "apiKeyEnvironmentVariable": "HELIX_EMBEDDING_KEY",
     "model": "document-embed",
     "dimensions": 2048,
-    "maxUnitTokens": 512,
+    "maxContextTokens": 128000,
     "batchSize": 16,
     "timeout": "00:01:00"
   },

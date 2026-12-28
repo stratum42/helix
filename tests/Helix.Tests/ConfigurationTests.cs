@@ -18,7 +18,7 @@ public class ConfigurationTests
         Assert.Equal("vision-secret", config.PrimaryVision.ApiKey);
         Assert.Equal("HELIX_VISION_KEY", config.PrimaryVision.ApiKeyEnvironmentVariable);
         Assert.Equal(2048, config.Embeddings.Dimensions);
-        Assert.Equal(512, config.Embeddings.MaxUnitTokens);
+        Assert.Equal(128000, config.Embeddings.MaxContextTokens);
         Assert.Equal(".helix", config.Storage.Directory);
         Assert.Equal(TimeSpan.FromMinutes(10), config.Resilience.ExtractionDeadline);
         Assert.Equal(new[] { "en" }, config.Languages);
@@ -202,7 +202,7 @@ public class ConfigurationTests
             BaseUrl = "https://embed.example.internal/v1",
             Model = "document-embed",
             Dimensions = 128,
-            MaxUnitTokens = 512,
+            MaxContextTokens = 128000,
             BatchSize = 16,
             Timeout = TimeSpan.FromSeconds(30)
         };

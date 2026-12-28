@@ -412,7 +412,7 @@ public class InferenceRuntimeTests
         ApiKey = "embed-key",
         Model = "local-embed",
         Dimensions = dimensions,
-        MaxUnitTokens = 512,
+        MaxContextTokens = 128000,
         BatchSize = 16,
         Timeout = TimeSpan.FromSeconds(10)
     };

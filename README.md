@@ -1,6 +1,6 @@
 # Helix
 
-Helix is a multiplatform .NET library for extracting structured content from Word (`.docx`), PDF, JPEG, PNG, TIFF, and SVG documents. It prefers a usable native text layer, falls back to rasterization and programmatic OCR, and can call a caller-supplied OpenAI-compatible vision endpoint. Every successful call returns an immutable document with reading order, bounding boxes, confidence, and provenance. Failures return one typed error. Helix does not host models, persist results, or call a default cloud model provider.
+Helix is a multiplatform .NET library for extracting structured content from Word (`.docx`), PDF, JPEG, PNG, TIFF, and SVG documents. It prefers a usable native text layer, falls back to rasterization and programmatic OCR, and can call a caller-supplied OpenAI-compatible vision endpoint. Every successful call returns a document with reading order, bounding boxes, confidence, and provenance. When retrieval output is enabled, the same result also carries structure-preserving embedding units, lexemes, and character trigrams. Failures return one typed error. Helix does not host models, persist results, or call a default cloud model provider.
 
 ## Requirements
 
@@ -77,6 +77,9 @@ dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url htt
 - Rasterizes PDF pages and decodes JPEG, PNG, multi-page TIFF, and SVG
 - Runs PP-OCRv6 programmatic OCR, with PP-OCRv5 models for Greek and Bulgarian, and optional Tesseract
 - Fuses native, OCR, and vision hypotheses using documented preference rules
+- Builds embedding units from document structure, including a whole heading or legal subsection, and does not cut text into fixed token windows
+- Computes lexemes for the 24 official EU languages and English, and character trigrams that stay inside each structural element
+- Calls a caller-supplied OpenAI-compatible embedding endpoint with text only
 
 See [docs/execution.md](docs/execution.md) for the execution model, [docs/configuration.md](docs/configuration.md) for `helix.json`, and [docs/vision-contract-v2.md](docs/vision-contract-v2.md) for the vision response contract.
 

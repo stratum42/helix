@@ -886,17 +886,117 @@ module Pipeline =
                                 values.Add page
                             return values.ToArray()
                         }
+                    let contextTokens =
+                        if Geometry.isNull config.Embeddings || config.Embeddings.MaxContextTokens <= 0 then 128000
+                        else config.Embeddings.MaxContextTokens
+                    let! indexed = records.ContainsAsync(StoreKeys.Stage(0, "indexed"), runtime.Token)
+                    let! units, lexemes, trigrams =
+                        task {
+                            if indexed then
+                                let loadedUnits = ResizeArray<EmbeddingUnit>()
+                                let loadedLexemes = ResizeArray<Lexeme>()
+                                let loadedTrigrams = ResizeArray<Trigram>()
+                                for page in pages do
+                                    let! pageUnits = records.GetAsync(StoreKeys.Units page.Number, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
+                                    let! pageLexemes = records.GetAsync(StoreKeys.Lexemes page.Number, StoreJson.Default.LexemeArray, runtime.Token)
+                                    let! pageTrigrams = records.GetAsync(StoreKeys.Trigrams page.Number, StoreJson.Default.TrigramArray, runtime.Token)
+                                    if not (isNull pageUnits) then loadedUnits.AddRange pageUnits
+                                    if not (isNull pageLexemes) then loadedLexemes.AddRange pageLexemes
+                                    if not (isNull pageTrigrams) then loadedTrigrams.AddRange pageTrigrams
+                                return loadedUnits.ToArray(), loadedLexemes.ToArray(), loadedTrigrams.ToArray()
+                            else
+                                let! built =
+                                    runtime.CpuAsync(
+                                        "units",
+                                        0,
+                                        fun _ -> StructuralUnits.buildDocument contextTokens pages)
+                                let! lexemePages =
+                                    ExecutionRuntime.MapAsync(
+                                        pages,
+                                        runtime.Parallelism,
+                                        fun page _ ->
+                                            runtime.CpuAsync(
+                                                "lexemes",
+                                                page.Number,
+                                                fun _ ->
+                                                    if config.GenerateLexemes then Lexer.analyze services.Lexicon config page
+                                                    else [||]))
+                                let! trigramPages =
+                                    ExecutionRuntime.MapAsync(
+                                        pages,
+                                        runtime.Parallelism,
+                                        fun page _ ->
+                                            runtime.CpuAsync(
+                                                "trigrams",
+                                                page.Number,
+                                                fun _ -> if config.GenerateTrigrams then Trigrams.generate page else [||]))
+                                return built, Array.concat lexemePages, Array.concat trigramPages
+                        }
+                    let! embedded =
+                        task {
+                            match services.Embeddings with
+                            | None -> return units
+                            | Some client ->
+                                let missing =
+                                    units
+                                    |> Array.exists (fun unit -> isNull unit.Vector || unit.Vector.Length = 0)
+                                if units.Length = 0 || (indexed && not missing) then return units
+                                else
+                                    let batchSize =
+                                        if Geometry.isNull config.Embeddings || config.Embeddings.BatchSize <= 0 then 16
+                                        else config.Embeddings.BatchSize
+                                    let dimensions =
+                                        if Geometry.isNull config.Embeddings then 0
+                                        else config.Embeddings.Dimensions
+                                    let model =
+                                        if Geometry.isNull config.Embeddings then ""
+                                        else config.Embeddings.Model
+                                    let vectors = Array.zeroCreate<float32[]> units.Length
+                                    let mutable offset = 0
+                                    while offset < units.Length do
+                                        runtime.Token.ThrowIfCancellationRequested()
+                                        let count = min batchSize (units.Length - offset)
+                                        let texts = units[offset .. offset + count - 1] |> Array.map (fun unit -> unit.Text)
+                                        let! batch = client.EmbedAsync(texts, runtime.Token)
+                                        if batch.Length <> count then
+                                            raise (HelixException(HelixErrorKind.EmbeddingEndpointFailure, "Embedding endpoint returned the wrong number of vectors."))
+                                        for i in 0 .. count - 1 do
+                                            vectors[offset + i] <- batch[i]
+                                        offset <- offset + count
+                                    return
+                                        units
+                                        |> Array.mapi (fun i unit ->
+                                            { unit with
+                                                Vector = vectors[i]
+                                                Dimensions = dimensions
+                                                Model = model })
+                        }
+                    if not indexed then
+                        for page in pages do
+                            let pageUnits = embedded |> Array.filter (fun unit -> unit.PageNumber = page.Number)
+                            let pageLexemes = lexemes |> Array.filter (fun lexeme -> lexeme.PageNumber = page.Number)
+                            let pageTrigrams = trigrams |> Array.filter (fun trigram -> trigram.PageNumber = page.Number)
+                            do! records.PutAsync(StoreKeys.Units page.Number, pageUnits, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
+                            do! records.PutAsync(StoreKeys.Lexemes page.Number, pageLexemes, StoreJson.Default.LexemeArray, runtime.Token)
+                            do! records.PutAsync(StoreKeys.Trigrams page.Number, pageTrigrams, StoreJson.Default.TrigramArray, runtime.Token)
+                        do! records.PutAsync(StoreKeys.Stage(0, "indexed"), "committed", StoreJson.Default.String, runtime.Token)
+                    elif embedded <> units then
+                        for page in pages do
+                            let pageUnits = embedded |> Array.filter (fun unit -> unit.PageNumber = page.Number)
+                            do! records.PutAsync(StoreKeys.Units page.Number, pageUnits, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
+                    let! telemetry = records.ReadAllAsync("telemetry/", StoreJson.Default.InferenceTelemetry, runtime.Token)
+                    let! recovery = records.ReadAllAsync("recovery/", StoreJson.Default.RecoveryEvent, runtime.Token)
                     do! records.FlushAsync(runtime.Token)
                     outcome <-
                         { Document =
                             { Format = document.Format
                               Pages = pages
                               Relationships = relationships pages
-                              Embeddings = [||]
-                              Lexemes = [||]
-                              Trigrams = [||]
-                              Inference = [||]
-                              Recovery = [||]
+                              Embeddings = embedded
+                              Lexemes = lexemes
+                              Trigrams = trigrams
+                              Inference = telemetry
+                              Recovery = recovery
                               CallbackFailures = services.CallbackFailures }
                           Error = Unchecked.defaultof<HelixError> }
                 with ex ->

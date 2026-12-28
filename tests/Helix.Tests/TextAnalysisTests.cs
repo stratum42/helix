@@ -197,6 +197,52 @@ public class TextAnalysisTests
     }
 
     [Fact]
+    public void Long_paragraph_stays_one_unit_below_the_context_limit()
+    {
+        var text = string.Join(" ", Enumerable.Repeat("The operator shall retain the consignment record.", 80));
+        var page = PageOf(TextBlock("p1-e1", ElementType.Paragraph, text, 1));
+
+        var units = StructuralUnits.build(128000, page);
+
+        Assert.Single(units);
+        Assert.Equal(text, units[0].Text);
+        Assert.True(units[0].TokenEstimate > 512);
+        Assert.Equal(1, units[0].PartCount);
+    }
+
+    [Fact]
+    public void Legal_subsection_is_embedded_whole_and_stops_at_the_next_article()
+    {
+        var article = TextBlock("p1-e1", ElementType.Heading, "Article 12. Liability", 1);
+        var first = TextBlock("p1-e2", ElementType.Paragraph, "The operator shall keep the consignment record for five years.", 2);
+        var second = TextBlock("p1-e3", ElementType.Paragraph, "The record must identify the goods, the route, and the receiving party.", 3);
+        var next = TextBlock("p1-e4", ElementType.Heading, "Article 13. Appeals", 4);
+        var appeal = TextBlock("p1-e5", ElementType.Paragraph, "An appeal may be filed within thirty days.", 5);
+        var pages = new[]
+        {
+            PageOf(article, first, second),
+            new Page { Number = 2, Width = 600, Height = 800, Blocks = [next, appeal] }
+        };
+
+        var units = StructuralUnits.buildDocument(128000, pages);
+        var subsection = Assert.Single(units, unit => unit.Id == "p1-e1:section");
+
+        Assert.Contains("Article 12. Liability", subsection.Text);
+        Assert.Contains("The operator shall keep the consignment record for five years.", subsection.Text);
+        Assert.Contains("The record must identify the goods, the route, and the receiving party.", subsection.Text);
+        Assert.DoesNotContain("Article 13. Appeals", subsection.Text);
+        Assert.DoesNotContain("An appeal may be filed within thirty days.", subsection.Text);
+        Assert.Equal(1, subsection.PartCount);
+        Assert.Contains(units, unit => unit.Text == first.Text && unit.PartCount == 1);
+        Assert.Contains(units, unit => unit.Text == second.Text && unit.PartCount == 1);
+
+        var later = Assert.Single(units, unit => unit.Id == "p1-e4:section");
+        Assert.Contains("Article 13. Appeals", later.Text);
+        Assert.Contains("An appeal may be filed within thirty days.", later.Text);
+        Assert.DoesNotContain("Article 12. Liability", later.Text);
+    }
+
+    [Fact]
     public void Oversized_paragraph_splits_on_sentence_boundaries()
     {
         var text = "First sentence stays intact. Second sentence also stays intact.";

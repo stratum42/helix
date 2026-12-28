@@ -28,7 +28,8 @@ internal static class Program
     private static readonly string[] TargetNames =
     [
         "stream", "file", "supplied", "resume", "decode", "preprocess",
-        "layout", "transforms", "checkpoint", "configuration", "dictionary", "fusion"
+        "layout", "transforms", "checkpoint", "configuration", "dictionary", "fusion",
+        "units", "lexer", "trigrams"
     ];
 
     public static async Task<int> Main(string[] args)
@@ -212,14 +213,25 @@ internal static class Program
                 {
                     var values = new[] { int.MinValue, -1, 0, 1, 2, int.MaxValue };
                     var value = values[random.Next(values.Length)];
-                    switch (random.Next(6))
+                    switch (random.Next(7))
                     {
                         case 0: config.MaxDegreeOfParallelism = value; break;
                         case 1: config.MaxPagePixels = value; break;
                         case 2: config.RasterizationDpi = value; break;
                         case 3: config.MaxMemoryBytes = value; break;
                         case 4: config.PrimaryVision.Image.MaxWidth = value; break;
-                        default: config.Limits.MaxNestingDepth = value; break;
+                        case 5: config.Limits.MaxNestingDepth = value; break;
+                        default:
+                            config.Embeddings = new EmbeddingEndpoint
+                            {
+                                BaseUrl = "https://embed.example.internal/v1",
+                                Model = "document-embed",
+                                Dimensions = 256,
+                                MaxContextTokens = value,
+                                BatchSize = 16,
+                                Timeout = TimeSpan.FromSeconds(5)
+                            };
+                            break;
                     }
                     return Check(await extractor.ExtractAsync(new MemoryStream(data), config, cancellation.Token));
                 }
@@ -285,6 +297,44 @@ internal static class Program
                         var hypothesis = new OcrHypothesis("fuzz", "red", [token], []);
                         var result = Recognition.disambiguate(lexicon, config, [hypothesis]);
                         Require(result.Item1.All(t => t.Text is not null), "Dictionary returned null text.");
+                        break;
+                    }
+                    case "units":
+                    {
+                        var text = Encoding.UTF8.GetString(data.AsSpan(0, Math.Min(data.Length, 400)));
+                        if (random.Next(8) == 0) text += "\uD800";
+                        var heading = Elements.create(ElementType.Heading, "Article 12. Liability", new BoundingBox(0, 0, 200, 20), 1, Elements.source("fuzz"));
+                        heading.Id = "h1";
+                        var body = Elements.create(ElementType.Paragraph, text, new BoundingBox(0, 24, 200, 40), 1, Elements.source("fuzz"));
+                        body.Id = "p1";
+                        var page = new Page { Number = 1, Width = 600, Height = 800, Blocks = [heading, body] };
+                        var units = StructuralUnits.buildDocument(128000, [page]);
+                        Require(units.All(unit => unit.Text is not null && unit.PartCount >= 1), "Structural units returned invalid parts.");
+                        Require(units.Where(unit => unit.ElementId == "p1").All(unit => unit.PartCount == 1), "A paragraph within the context limit was split.");
+                        var section = units.FirstOrDefault(unit => unit.Id == "h1:section");
+                        Require(section is null || section.Text.Contains("Article 12. Liability", StringComparison.Ordinal), "Subsection unit dropped its heading.");
+                        break;
+                    }
+                    case "lexer":
+                    {
+                        var text = Encoding.UTF8.GetString(data.AsSpan(0, Math.Min(data.Length, 400)));
+                        if (random.Next(8) == 0) text += "\uD800";
+                        var block = Elements.create(ElementType.Paragraph, text, new BoundingBox(0, 0, 200, 20), 1, Elements.source("fuzz"));
+                        block.Id = "p1";
+                        var page = new Page { Number = 1, Width = 600, Height = 800, Blocks = [block] };
+                        var lexemes = Lexer.analyze(lexicon, config, page);
+                        Require(lexemes.All(lexeme => lexeme.Surface is not null && lexeme.Length >= 0), "Lexer returned an invalid lexeme.");
+                        break;
+                    }
+                    case "trigrams":
+                    {
+                        var text = Encoding.UTF8.GetString(data.AsSpan(0, Math.Min(data.Length, 400)));
+                        if (random.Next(8) == 0) text += "\uD800";
+                        var block = Elements.create(ElementType.Paragraph, text, new BoundingBox(0, 0, 200, 20), 1, Elements.source("fuzz"));
+                        block.Id = "p1";
+                        var page = new Page { Number = 1, Width = 600, Height = 800, Blocks = [block] };
+                        var trigrams = Trigrams.generate(page);
+                        Require(trigrams.All(trigram => trigram.Value is not null && trigram.ElementId == "p1"), "Trigrams crossed an element boundary.");
                         break;
                     }
                     case "fusion":

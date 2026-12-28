@@ -101,7 +101,7 @@ type EmbeddingEndpoint =
       ApiKeyEnvironmentVariable: string
       Model: string
       Dimensions: int
-      MaxUnitTokens: int
+      MaxContextTokens: int
       BatchSize: int
       Timeout: TimeSpan }
 
@@ -111,7 +111,7 @@ type EmbeddingEndpoint =
           ApiKeyEnvironmentVariable = ""
           Model = ""
           Dimensions = 2048
-          MaxUnitTokens = 512
+          MaxContextTokens = 128000
           BatchSize = 16
           Timeout = TimeSpan.FromSeconds 60.0 }
 
@@ -431,7 +431,7 @@ module internal ConfigurationBinder =
             if isNull endpoint then endpoint
             else
                 require (allowedDimensions.Contains endpoint.Dimensions) "Embedding dimensions must be 256, 512, 768, 1024, 1536, or 2048."
-                require (endpoint.MaxUnitTokens >= 1 && endpoint.MaxUnitTokens <= 8192) "Embedding token budget must be between 1 and 8192."
+                require (endpoint.MaxContextTokens >= 1 && endpoint.MaxContextTokens <= 128000) "Embedding context limit must be between 1 and 128000."
                 require (endpoint.BatchSize >= 1 && endpoint.BatchSize <= 256) "Embedding batch size must be between 1 and 256."
                 require (endpoint.Timeout > TimeSpan.Zero) "Embedding timeout must be positive."
                 endpoint
@@ -439,7 +439,7 @@ module internal ConfigurationBinder =
             requireHttpUrl "Embedding" endpoint.BaseUrl
             require (not (isBlank endpoint.Model)) "Embedding model is required."
             require (allowedDimensions.Contains endpoint.Dimensions) "Embedding dimensions must be 256, 512, 768, 1024, 1536, or 2048."
-            require (endpoint.MaxUnitTokens >= 1 && endpoint.MaxUnitTokens <= 8192) "Embedding token budget must be between 1 and 8192."
+            require (endpoint.MaxContextTokens >= 1 && endpoint.MaxContextTokens <= 128000) "Embedding context limit must be between 1 and 128000."
             require (endpoint.BatchSize >= 1 && endpoint.BatchSize <= 256) "Embedding batch size must be between 1 and 256."
             require (endpoint.Timeout > TimeSpan.Zero) "Embedding timeout must be positive."
             if not (isBlank endpoint.ApiKeyEnvironmentVariable) then
@@ -560,7 +560,7 @@ module internal ConfigurationBinder =
                       "apiKeyEnvironmentVariable", fun v -> endpoint <- { endpoint with ApiKeyEnvironmentVariable = ConfigurationJson.readOptionalString "embeddings.apiKeyEnvironmentVariable" v }
                       "model", fun v -> endpoint <- { endpoint with Model = ConfigurationJson.readString "embeddings.model" v }
                       "dimensions", fun v -> endpoint <- { endpoint with Dimensions = ConfigurationJson.readInt32 "embeddings.dimensions" v }
-                      "maxUnitTokens", fun v -> endpoint <- { endpoint with MaxUnitTokens = ConfigurationJson.readInt32 "embeddings.maxUnitTokens" v }
+                      "maxContextTokens", fun v -> endpoint <- { endpoint with MaxContextTokens = ConfigurationJson.readInt32 "embeddings.maxContextTokens" v }
                       "batchSize", fun v -> endpoint <- { endpoint with BatchSize = ConfigurationJson.readInt32 "embeddings.batchSize" v }
                       "timeout", fun v -> endpoint <- { endpoint with Timeout = ConfigurationJson.readTimeSpan "embeddings.timeout" v } ]
                 |> fun d -> d.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase)
