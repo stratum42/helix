@@ -10,30 +10,42 @@ open Helix.Adapters.Contracts
 open Helix.Adapters.Imaging
 open Helix.Adapters.Language
 open Helix.Adapters.Ocr
+open Helix.Adapters.Inference
 open Helix.Adapters.Runtime
 open Helix.Adapters.Storage
 open Helix.Adapters.Vision
 
 module Pipeline =
 
-    type private Services(config: HelixConfiguration) =
+    type private Services(config: HelixConfiguration, inference: InferenceRuntime, store: RecordStore, cancellationToken: CancellationToken) =
         let gate = obj ()
         let ocr = lazy (OcrEngineFactory.Create config)
         let lexicon = lazy (LexiconFactory.Create config)
+        let session = lazy (inference.CreateSession(config, store, cancellationToken))
+        let embeddings =
+            lazy
+                (if Geometry.isNull config.Embeddings
+                    || String.IsNullOrWhiteSpace config.Embeddings.BaseUrl
+                    || String.IsNullOrWhiteSpace config.Embeddings.Model then None
+                 else Some(session.Value.CreateEmbeddingClient()))
         let primary =
             lazy
                 (if Geometry.isNull config.PrimaryVision then
                      raise (HelixException(HelixErrorKind.VisionEndpointFailure, "A primary vision endpoint is required for pages that need vision processing."))
-                 else VisionClientFactory.Create(config.PrimaryVision, config.CustomSystemPrompt))
+                 else session.Value.CreateVisionClient(config.PrimaryVision, "primary", config.CustomSystemPrompt))
         let secondary =
             lazy
                 (if Geometry.isNull config.SecondaryVision then None
-                 else Some(VisionClientFactory.Create(config.SecondaryVision, config.CustomSystemPrompt)))
+                 else Some(session.Value.CreateVisionClient(config.SecondaryVision, "secondary", config.CustomSystemPrompt)))
 
         member _.Ocr = lock gate (fun () -> ocr.Value)
         member _.Lexicon = lock gate (fun () -> lexicon.Value)
         member _.Primary = lock gate (fun () -> primary.Value)
         member _.Secondary = lock gate (fun () -> secondary.Value)
+        member _.Embeddings = lock gate (fun () -> embeddings.Value)
+        member _.Session = lock gate (fun () -> session.Value)
+        member _.CallbackFailures =
+            if session.IsValueCreated then session.Value.CallbackFailures else 0
 
         interface IDisposable with
             member _.Dispose() =
@@ -42,6 +54,7 @@ module Pipeline =
                 if primary.IsValueCreated then primary.Value.Dispose()
                 if secondary.IsValueCreated then
                     secondary.Value |> Option.iter (fun client -> client.Dispose())
+                if session.IsValueCreated then session.Value.Dispose()
 
     type private Recognized =
         { Native: Block[]
@@ -81,7 +94,7 @@ module Pipeline =
                 runtime.VisionAsync(
                     "vision",
                     page,
-                    fun ct -> client.SendAsync(VisionRequest(kind, encoded, immutable languages), ct))
+                    fun ct -> client.SendAsync(VisionRequest(kind, encoded, immutable languages, page), ct))
             let scale = Transform.Scale(float image.Width / float encoded.Width, float image.Height / float encoded.Height)
             return VisionResponse(
                 array response.Blocks |> Array.map (Geometry.transform scale) |> immutable,
@@ -690,6 +703,7 @@ module Pipeline =
         int64 (bounded * 4.0 * 5.0) + 1024L * 1024L
 
     let runAttempt
+        (inference: InferenceRuntime)
         (context: ExtractionContext)
         (input: byte[])
         (supplied: PageImage[])
@@ -699,7 +713,7 @@ module Pipeline =
         : Task<HelixResult> =
         task {
             let runtime = new ExecutionRuntime(config.MaxDegreeOfParallelism, config.MaxMemoryBytes, cancellationToken, config.Trace)
-            let services = new Services(config)
+            let services = new Services(config, inference, context.Store, cancellationToken)
             let mutable source: IDocumentSource = Unchecked.defaultof<_>
             let mutable store: Checkpoint.Store = Unchecked.defaultof<_>
             let mutable outcome: HelixResult = Unchecked.defaultof<_>
@@ -883,7 +897,7 @@ module Pipeline =
                               Trigrams = [||]
                               Inference = [||]
                               Recovery = [||]
-                              CallbackFailures = 0 }
+                              CallbackFailures = services.CallbackFailures }
                           Error = Unchecked.defaultof<HelixError> }
                 with ex ->
                     let actual =
@@ -918,6 +932,7 @@ module Pipeline =
 
     /// Runs an extraction, restarting from committed storage after recoverable internal faults.
     let runWith
+        (inference: InferenceRuntime)
         (context: ExtractionContext)
         (input: byte[])
         (supplied: PageImage[])
@@ -945,7 +960,7 @@ module Pipeline =
 
                     let mutable finished = false
                     while not finished do
-                        let! attempt = runAttempt context input supplied config checkpoint deadline.Token
+                        let! attempt = runAttempt inference context input supplied config checkpoint deadline.Token
                         if attempt.Succeeded then
                             result <- attempt
                             finished <- true
@@ -1038,10 +1053,11 @@ module Pipeline =
         }
 
     let run
+        (inference: InferenceRuntime)
         (input: byte[])
         (supplied: PageImage[])
         (config: HelixConfiguration)
         (checkpoint: byte[])
         (cancellationToken: CancellationToken)
         : Task<HelixResult> =
-        runWith (ExtractionContext()) input supplied config checkpoint cancellationToken
+        runWith inference (ExtractionContext()) input supplied config checkpoint cancellationToken

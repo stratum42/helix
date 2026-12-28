@@ -1,60 +1,46 @@
-using System.Net;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Helix;
 using Helix.Adapters.Contracts;
+using Helix.Adapters.Inference;
+using Helix.Adapters.Storage;
 
 namespace Helix.Adapters.Vision;
 
 internal sealed class VisionClient : IVisionClient
 {
-    private static readonly HashSet<HttpStatusCode> Retryable =
-    [
-        HttpStatusCode.RequestTimeout,
-        HttpStatusCode.TooManyRequests,
-        HttpStatusCode.InternalServerError,
-        HttpStatusCode.BadGateway,
-        HttpStatusCode.ServiceUnavailable,
-        HttpStatusCode.GatewayTimeout
-    ];
-
-    private readonly HttpClient _http;
-    private readonly Uri _endpoint;
-    private readonly string _apiKey;
-    private readonly string _model;
-    private readonly TimeSpan _timeout;
-    private readonly int _attempts;
+    private readonly InferenceSession _session;
+    private readonly VisionEndpoint _endpoint;
+    private readonly EndpointSlot _slot;
+    private readonly Uri _uri;
+    private readonly string _role;
     private readonly string _systemPrompt;
-    private bool _disposed;
+    private readonly TimeSpan _timeout;
+    private readonly int _retryLimit;
+    private int _disposed;
 
-    public VisionClient(VisionEndpoint endpoint, string? customSystemPrompt)
+    public VisionClient(InferenceSession session, VisionEndpoint endpoint, string role, string? customSystemPrompt)
     {
+        ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(endpoint);
         if (string.IsNullOrWhiteSpace(endpoint.BaseUrl) || string.IsNullOrWhiteSpace(endpoint.Model))
             throw new HelixException(HelixErrorKind.InvalidConfiguration, "Vision endpoint base URL and model name are required.");
 
-        _endpoint = CompletionsUri(endpoint.BaseUrl);
-        _apiKey = endpoint.ApiKey ?? "";
-        _model = endpoint.Model;
-        _timeout = endpoint.Timeout <= TimeSpan.Zero ? TimeSpan.FromSeconds(60) : endpoint.Timeout;
-        _attempts = Math.Max(1, endpoint.RetryLimit + 1);
+        _session = session;
+        _endpoint = endpoint;
+        _role = role;
+        _uri = InferencePolicy.CompletionsUri(endpoint.BaseUrl);
+        _timeout = InferencePolicy.ResolveTimeout(endpoint.Timeout);
+        _retryLimit = session.RetryLimit(endpoint.RetryLimit);
         _systemPrompt = string.IsNullOrWhiteSpace(customSystemPrompt)
             ? "You extract structured document content."
             : customSystemPrompt;
-        _http = new HttpClient(new SocketsHttpHandler
-        {
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            AutomaticDecompression = DecompressionMethods.All
-        })
-        {
-            Timeout = Timeout.InfiniteTimeSpan
-        };
+        _slot = session.ResolveSlot(endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
     }
 
     public async Task<VisionResponse> SendAsync(VisionRequest request, CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Image);
         if (request.Image.Data is null || request.Image.Data.Length == 0)
@@ -62,65 +48,62 @@ internal sealed class VisionClient : IVisionClient
         if (request.Image.Width <= 0 || request.Image.Height <= 0)
             throw new HelixException(HelixErrorKind.VisionEndpointFailure, "Vision request image dimensions must be positive.");
 
-        Exception? last = null;
-        for (var attempt = 0; attempt < _attempts; attempt++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(_timeout);
-                var payload = await PostAsync(request, timeout.Token).ConfigureAwait(false);
-                return Parse(payload, request);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                last = new HelixException(HelixErrorKind.VisionEndpointFailure, "Vision endpoint timed out.");
-            }
-            catch (HelixException ex) when (ex.Kind == HelixErrorKind.VisionEndpointFailure && IsRetryable(ex))
-            {
-                last = ex;
-            }
-            catch (HttpRequestException ex)
-            {
-                last = ex;
-            }
-
-            if (attempt + 1 < _attempts)
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
-        }
-
-        throw last as HelixException
-            ?? new HelixException(HelixErrorKind.VisionEndpointFailure, "Vision endpoint call failed.", last);
+        var body = BuildBody(request);
+        var requestId = InferencePolicy.HashRequest(
+            "vision|" + _role + "|" + _endpoint.Model + "|p" + request.PageNumber.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + body);
+        return await _session.ExecuteCachedAsync(
+            requestId,
+            body,
+            StoreJson.Default.String,
+            StoreJson.Default.VisionResponse,
+            token => SendAndParseAsync(request, body, requestId, token),
+            cancellationToken).ConfigureAwait(false);
     }
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-        _disposed = true;
-        _http.Dispose();
+        Volatile.Write(ref _disposed, 1);
     }
 
-    private async Task<string> PostAsync(VisionRequest request, CancellationToken cancellationToken)
+    private async Task<VisionResponse> SendAndParseAsync(
+        VisionRequest request,
+        string body,
+        string requestId,
+        CancellationToken cancellationToken)
     {
-        using var message = new HttpRequestMessage(HttpMethod.Post, _endpoint);
-        if (!string.IsNullOrWhiteSpace(_apiKey))
-            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
-        message.Content = new StringContent(BuildBody(request), Encoding.UTF8, "application/json");
-
-        using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        InferenceHttpResult result;
+        try
         {
-            var retryable = Retryable.Contains(response.StatusCode);
-            throw new HelixException(
+            result = await _session.SendJsonAsync(
+                InferenceKind.Vision,
+                _role,
+                _endpoint.Model,
+                _slot,
+                _uri,
+                _endpoint.ApiKey ?? "",
+                body,
+                _timeout,
+                _retryLimit,
+                1,
+                0,
+                requestId,
                 HelixErrorKind.VisionEndpointFailure,
-                retryable
-                    ? $"Vision endpoint returned {(int)response.StatusCode}."
-                    : $"Vision endpoint rejected the request with {(int)response.StatusCode}.");
+                cancellationToken).ConfigureAwait(false);
         }
-        return body;
+        catch (InferenceFailureException ex)
+        {
+            throw ex.ToHelixException();
+        }
+
+        try
+        {
+            return Parse(result.Body, request);
+        }
+        catch (HelixException)
+        {
+            _slot.Circuit.Fail();
+            throw;
+        }
     }
 
     private string BuildBody(VisionRequest request)
@@ -135,7 +118,7 @@ internal sealed class VisionClient : IVisionClient
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-            writer.WriteString("model", _model);
+            writer.WriteString("model", _endpoint.Model);
             writer.WriteNumber("temperature", 0);
             writer.WriteStartArray("messages");
             writer.WriteStartObject();
@@ -245,31 +228,4 @@ internal sealed class VisionClient : IVisionClient
             throw new HelixException(HelixErrorKind.VisionEndpointFailure, "Vision response did not contain a JSON object.");
         return trimmed[start..(end + 1)];
     }
-
-    private static Uri CompletionsUri(string baseUrl)
-    {
-        if (!Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-        {
-            throw new HelixException(HelixErrorKind.InvalidConfiguration, "Vision endpoint base URL must be an absolute HTTP or HTTPS URL.");
-        }
-
-        var trimmed = uri.ToString().TrimEnd('/');
-        if (!trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!trimmed.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
-                trimmed += "/v1";
-            trimmed += "/chat/completions";
-        }
-        return new Uri(trimmed);
-    }
-
-    private static bool IsRetryable(HelixException exception) =>
-        exception.Message.Contains("timed out", StringComparison.Ordinal) ||
-        exception.Message.Contains("returned 408", StringComparison.Ordinal) ||
-        exception.Message.Contains("returned 429", StringComparison.Ordinal) ||
-        exception.Message.Contains("returned 500", StringComparison.Ordinal) ||
-        exception.Message.Contains("returned 502", StringComparison.Ordinal) ||
-        exception.Message.Contains("returned 503", StringComparison.Ordinal) ||
-        exception.Message.Contains("returned 504", StringComparison.Ordinal);
 }

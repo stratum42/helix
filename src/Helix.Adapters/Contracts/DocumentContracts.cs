@@ -135,7 +135,8 @@ public sealed record EncodedImage(byte[] Data, string MediaType, int Width, int 
 public sealed record VisionRequest(
     VisionRequestKind Kind,
     EncodedImage Image,
-    ImmutableArray<string> Languages);
+    ImmutableArray<string> Languages,
+    int PageNumber = 0);
 
 public sealed record VisionResponse(
     ImmutableArray<Block> Blocks,
