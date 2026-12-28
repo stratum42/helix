@@ -35,6 +35,7 @@
     "model": "document-embed",
     "dimensions": 2048,
     "maxContextTokens": 128000,
+    "tokenizerPath": "",
     "batchSize": 16,
     "timeout": "00:01:00"
   },

@@ -59,7 +59,9 @@ The primary vision endpoint is required when a page needs recognition or figure 
 
 Handwriting detection runs automatically. `ContainsHandwriting` forces the handwriting path for the whole document. Handwritten regions are recognized with RGB channel masks and dictionary disambiguation.
 
-`ExtractResumableAsync` accepts a caller-held checkpoint. Helix does not write checkpoints to disk. If processing stops after some pages finish, the error includes a checkpoint that can be passed back. A checkpoint is rejected when the document or configuration does not match.
+`ExtractAsync` returns the document in memory. `ExtractStoredAsync` runs the same extraction and returns a `HelixExtraction` handle. The caller reads pages, embedding units, lexemes, trigrams, and telemetry from that handle. Disposing the handle deletes the store unless `Storage.RetainAfterSuccess` is set.
+
+If an extraction fails after some pages are committed, Helix retains the store and returns a `RecoveryId`. `ResumeAsync` reopens that store and continues from the last committed stage. `ExtractResumableAsync` still accepts a caller-held checkpoint. A checkpoint or recovery identifier is rejected when the document or configuration does not match.
 
 ## Sample CLI
 
@@ -77,7 +79,7 @@ dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url htt
 - Rasterizes PDF pages and decodes JPEG, PNG, multi-page TIFF, and SVG
 - Runs PP-OCRv6 programmatic OCR, with PP-OCRv5 models for Greek and Bulgarian, and optional Tesseract
 - Fuses native, OCR, and vision hypotheses using documented preference rules
-- Builds embedding units from document structure, including a whole heading or legal subsection, and does not cut text into fixed token windows
+- Builds embedding units from document structure, including a whole heading or legal subsection, and recovers a subsection when the opener was left as an ordinary paragraph
 - Computes lexemes for the 24 official EU languages and English, and character trigrams that stay inside each structural element
 - Calls a caller-supplied OpenAI-compatible embedding endpoint with text only
 

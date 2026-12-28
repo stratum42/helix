@@ -73,12 +73,15 @@ Loading rejects:
 - Base URLs that are not absolute HTTP or HTTPS
 - Embedding dimensions other than 256, 512, 768, 1024, 1536, or 2048
 - Embedding context limits outside 1–128000 and batch sizes outside 1–256
-
-`embeddings.maxContextTokens` is the model context ceiling, default 128000. It is not a chunk size. Helix embeds each structural unit or subsection as a whole. A unit is divided only when it exceeds that ceiling, and the cut follows a line, sentence, or lexeme boundary.
+- A tokenizer path that is missing, empty, or larger than 32 MiB
 - Non-positive timeouts, disk quotas, memory budgets, and retry delays
 - Retry limits outside 0–10 and parallelism outside 1–256
 
 Failures throw `HelixException` with `Kind = InvalidConfiguration`. Messages name the property or rule. They do not include API keys or raw JSON values.
+
+`embeddings.maxContextTokens` is the model context ceiling, default 128000. It is not a chunk size. Helix embeds each structural unit or subsection as a whole. A unit is divided only when it exceeds that ceiling, and the cut follows a line, sentence, or lexeme boundary.
+
+Token counts use `Embeddings.TokenCounter` when the caller sets that callback. Otherwise Helix loads `embeddings.tokenizerPath`, which may be a Hugging Face `tokenizer.json` or a tiktoken encoding file. If neither is set, Helix uses a scalar estimate. The callback is not a JSON property.
 
 `trace` and `inferenceTelemetry` are callbacks. Set them in code after loading. They are not valid JSON properties.
 

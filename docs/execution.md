@@ -21,6 +21,8 @@ Pages pass through six stages connected by bounded channels:
 
 After every page is committed, Helix builds embedding units from the fused structure, lexes each structural text, and generates trigrams. A unit follows the source element or subsection and is split only when that text exceeds the embedding context limit, and then only on a line, sentence, or lexeme boundary. Embedding requests send those unit texts. They do not send image bytes.
 
+`ExtractAsync` then reads those records back and returns the document. `ExtractStoredAsync` leaves the records in the store and returns a handle. The caller reads the collections from the handle and disposes it when finished.
+
 A page must acquire a page slot and a memory reservation before entering the pipeline. It releases both after its checkpoint is saved or when processing fails. Backpressure stops the producer when downstream queues are full.
 
 ## Execution parallelism
