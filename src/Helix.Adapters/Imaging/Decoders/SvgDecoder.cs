@@ -141,7 +141,7 @@ internal static class SvgDecoder
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsVisible(element)) return;
 
-        var current = parent.Then(LocalTransform(element));
+        var current = LocalTransform(element).Then(parent);
         switch (element)
         {
             case SvgText text:
@@ -192,7 +192,7 @@ internal static class SvgDecoder
                 var x = FirstUnit(span.X, 0);
                 var y = FirstUnit(span.Y, size);
                 var width = Math.Max(size, text.Length * size * 0.55);
-                var bounds = transform.Then(LocalTransform(span)).Map(
+                var bounds = LocalTransform(span).Then(transform).Map(
                     BoundingBox.FromEdges(x, y - size, x + width, y - size + size * 1.25));
                 spans.Add(new TextSpan
                 {
@@ -314,7 +314,7 @@ internal static class SvgDecoder
         var transform = Transform.Identity;
         if (element.Transforms is null) return transform;
         foreach (var item in element.Transforms)
-            transform = transform.Then(ToTransform(item));
+            transform = ToTransform(item).Then(transform);
         return transform;
     }
 
@@ -398,7 +398,7 @@ internal static class SvgDecoder
     }
 
     private static bool IsOutlinedOrShape(SvgElement element) =>
-        element is SvgPath or SvgRectangle or SvgCircle or SvgEllipse or SvgLine or SvgPolyline or SvgPolygon;
+        element is SvgPath;
 
     private static bool IsVisible(SvgElement element) =>
         !string.Equals(element.Display, "none", StringComparison.OrdinalIgnoreCase) &&

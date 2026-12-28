@@ -215,84 +215,91 @@ public sealed class ImagePreprocessor : IImagePreprocessor
 
     private Raster BuildOcr(Raster color, ImageProfile profile, List<string> steps, CancellationToken ct)
     {
-        var gray = GrayPlane.FromRaster(color, _runtime.Kernels, _runtime, ct);
+        GrayPlane gray;
         if (profile == ImageProfile.Photo)
         {
+            using var filtered = color.Sibling(color.Width, color.Height, false);
+            _runtime.ForRows(color.Width, color.Height, ct, (start, end) =>
+                _runtime.Kernels.Median3(color, filtered, start, end));
+            gray = GrayPlane.FromRaster(filtered, _runtime.Kernels, _runtime, ct);
+            steps.Add("denoise");
+
             var background = BoxBlur(gray, Math.Max(8, Math.Min(gray.Width, gray.Height) / 30), ct);
             var normalized = new GrayPlane(gray.Width, gray.Height);
+            var source = gray;
             _runtime.ForRows(gray.Width, gray.Height, ct, (start, end) =>
             {
                 for (var y = start; y < end; y++)
-                    _runtime.Kernels.NormalizeIllumination(gray.Row(y), background.Row(y), normalized.Row(y));
+                    _runtime.Kernels.NormalizeIllumination(source.Row(y), background.Row(y), normalized.Row(y));
             });
             gray = normalized;
             steps.Add("illumination");
         }
-
-        var median = Median(gray, ct);
-        steps.Add("denoise");
-
-        if (IsDark(median))
+        else
         {
-            _runtime.Kernels.Invert(median.Pixels);
+            gray = GrayPlane.FromRaster(color, _runtime.Kernels, _runtime, ct);
+        }
+
+        if (IsDark(gray))
+        {
+            _runtime.Kernels.Invert(gray.Pixels);
             steps.Add("invert");
         }
 
-        Stretch(median);
+        Stretch(gray, _runtime.Kernels);
         steps.Add("contrast");
-        return median.ToRaster(color, _runtime.Kernels, _runtime, ct);
+        return gray.ToRaster(color, _runtime.Kernels, _runtime, ct);
     }
 
     private GrayPlane BoxBlur(GrayPlane source, int radius, CancellationToken ct)
     {
-        var dest = new GrayPlane(source.Width, source.Height);
-        _runtime.ForRows(source.Width, source.Height, ct, (start, end) =>
+        var width = source.Width;
+        var height = source.Height;
+        var horizontal = new int[checked(width * height)];
+        _runtime.ForRows(width, height, ct, (start, end) =>
         {
             for (var y = start; y < end; y++)
             {
-                var row = dest.Row(y);
-                for (var x = 0; x < source.Width; x++)
+                var row = source.Row(y);
+                var sum = 0;
+                for (var x = 0; x <= Math.Min(width - 1, radius); x++)
+                    sum += row[x];
+                for (var x = 0; x < width; x++)
                 {
-                    var sum = 0;
-                    var count = 0;
-                    for (var yy = Math.Max(0, y - radius); yy <= Math.Min(source.Height - 1, y + radius); yy += Math.Max(1, radius / 2))
-                    {
-                        var src = source.Row(yy);
-                        for (var xx = Math.Max(0, x - radius); xx <= Math.Min(source.Width - 1, x + radius); xx += Math.Max(1, radius / 2))
-                        {
-                            sum += src[xx];
-                            count++;
-                        }
-                    }
-                    row[x] = (byte)(sum / Math.Max(1, count));
+                    horizontal[y * width + x] = sum;
+                    var remove = x - radius;
+                    var add = x + radius + 1;
+                    if (remove >= 0) sum -= row[remove];
+                    if (add < width) sum += row[add];
                 }
             }
         });
-        return dest;
-    }
 
-    private GrayPlane Median(GrayPlane source, CancellationToken ct)
-    {
-        var dest = new GrayPlane(source.Width, source.Height);
-        _runtime.ForRows(source.Width, source.Height, ct, (start, end) =>
+        var dest = new GrayPlane(width, height);
+        _runtime.ForRows(width, height, ct, (start, end) =>
         {
-            Span<byte> window = stackalloc byte[9];
+            var sums = new int[width];
+            for (var y = Math.Max(0, start - radius); y <= Math.Min(height - 1, start + radius); y++)
+                for (var x = 0; x < width; x++)
+                    sums[x] += horizontal[y * width + x];
+
             for (var y = start; y < end; y++)
             {
                 var row = dest.Row(y);
-                for (var x = 0; x < source.Width; x++)
+                var verticalCount = Math.Min(height - 1, y + radius) - Math.Max(0, y - radius) + 1;
+                for (var x = 0; x < width; x++)
                 {
-                    var n = 0;
-                    for (var dy = -1; dy <= 1; dy++)
-                    {
-                        var yy = Math.Clamp(y + dy, 0, source.Height - 1);
-                        var src = source.Row(yy);
-                        for (var dx = -1; dx <= 1; dx++)
-                            window[n++] = src[Math.Clamp(x + dx, 0, source.Width - 1)];
-                    }
-                    window.Sort();
-                    row[x] = window[4];
+                    var horizontalCount = Math.Min(width - 1, x + radius) - Math.Max(0, x - radius) + 1;
+                    row[x] = (byte)(sums[x] / (horizontalCount * verticalCount));
                 }
+                var remove = y - radius;
+                var add = y + radius + 1;
+                if (remove >= 0)
+                    for (var x = 0; x < width; x++)
+                        sums[x] -= horizontal[remove * width + x];
+                if (add < height)
+                    for (var x = 0; x < width; x++)
+                        sums[x] += horizontal[add * width + x];
             }
         });
         return dest;
@@ -306,7 +313,7 @@ public sealed class ImagePreprocessor : IImagePreprocessor
         return sum / (double)gray.Data.Length < 110;
     }
 
-    private static void Stretch(GrayPlane gray)
+    private static void Stretch(GrayPlane gray, IPixelKernels kernels)
     {
         byte min = 255, max = 0;
         foreach (var value in gray.Data)
@@ -315,7 +322,9 @@ public sealed class ImagePreprocessor : IImagePreprocessor
             if (value > max) max = value;
         }
         var range = Math.Max(1, max - min);
-        for (var i = 0; i < gray.Data.Length; i++)
-            gray.Data[i] = (byte)((gray.Data[i] - min) * 255 / range);
+        Span<byte> lookup = stackalloc byte[256];
+        for (var i = 0; i < lookup.Length; i++)
+            lookup[i] = (byte)Math.Clamp((i - min) * 255 / range, 0, 255);
+        kernels.ApplyLookup(gray.Pixels, gray.Pixels, lookup);
     }
 }

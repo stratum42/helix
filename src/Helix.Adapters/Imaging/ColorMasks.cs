@@ -84,16 +84,55 @@ public static class ColorMasks
 
     private static void AdaptiveThreshold(GrayPlane plane, ExecutionRuntime runtime, CancellationToken ct)
     {
-        var histogram = new int[256];
+        const int tileSize = 64;
+        var columns = (plane.Width + tileSize - 1) / tileSize;
+        var rows = (plane.Height + tileSize - 1) / tileSize;
+        var thresholds = new byte[columns * rows];
+        var global = new int[256];
         foreach (var value in plane.Data)
-            histogram[value]++;
-        var threshold = Otsu(histogram, plane.Data.Length);
+            global[value]++;
+        var globalThreshold = Otsu(global, plane.Data.Length);
+
+        runtime.ForRows(plane.Width, rows, ct, (start, end) =>
+        {
+            var histogram = new int[256];
+            for (var tileY = start; tileY < end; tileY++)
+            {
+                var top = Math.Max(0, tileY * tileSize - tileSize / 2);
+                var bottom = Math.Min(plane.Height, (tileY + 1) * tileSize + tileSize / 2);
+                for (var tileX = 0; tileX < columns; tileX++)
+                {
+                    var left = Math.Max(0, tileX * tileSize - tileSize / 2);
+                    var right = Math.Min(plane.Width, (tileX + 1) * tileSize + tileSize / 2);
+                    Array.Clear(histogram);
+                    for (var y = top; y < bottom; y++)
+                    {
+                        var row = plane.Row(y);
+                        for (var x = left; x < right; x++)
+                            histogram[row[x]]++;
+                    }
+                    var count = (bottom - top) * (right - left);
+                    var minimum = Array.FindIndex(histogram, value => value > 0);
+                    var maximum = Array.FindLastIndex(histogram, value => value > 0);
+                    var threshold = maximum - minimum >= 24 ? Otsu(histogram, count)
+                        : maximum >= 128 ? 0 : globalThreshold;
+                    thresholds[tileY * columns + tileX] = (byte)threshold;
+                }
+            }
+        });
+
         runtime.ForRows(plane.Width, plane.Height, ct, (start, end) =>
         {
             for (var y = start; y < end; y++)
             {
                 var row = plane.Row(y);
-                runtime.Kernels.Threshold(row.ToArray(), row, (byte)threshold);
+                for (var tileX = 0; tileX < columns; tileX++)
+                {
+                    var left = tileX * tileSize;
+                    var length = Math.Min(tileSize, plane.Width - left);
+                    var segment = row.Slice(left, length);
+                    runtime.Kernels.Threshold(segment, segment, thresholds[(y / tileSize) * columns + tileX]);
+                }
             }
         });
     }

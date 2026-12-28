@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -10,19 +11,20 @@ namespace Helix.Adapters.Imaging.Decoders;
 /// <summary>Removes active content, external references, and unsafe CSS from SVG markup.</summary>
 internal static class SvgSanitizer
 {
-    private static readonly HashSet<string> RemovedElements = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly FrozenSet<string> RemovedElements = new[]
     {
         "script", "foreignObject", "iframe", "embed", "object", "audio", "video",
         "handler", "listener", "prefetch", "animate", "animateTransform", "animateMotion",
         "set", "animation", "discard"
-    };
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> UriAttributes = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly FrozenSet<string> UriAttributes = new[]
     {
         "href", "xlink:href", "src", "poster"
-    };
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly Regex CssUrl = new(@"url\s*\(\s*(['""]?)(.*?)\1\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex CssComments = new(@"/\*.*?\*/", RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex UnsafeCss = new(@"(@import|expression\s*\(|javascript:|behavior\s*:|-moz-binding|vbscript:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public static byte[] Sanitize(ReadOnlySpan<byte> data, SecurityBudget budget, int depth)
@@ -75,11 +77,28 @@ internal static class SvgSanitizer
             if (UriAttributes.Contains(name) || UriAttributes.Contains(attribute.Name.ToString()))
             {
                 if (!IsSafeUri(attribute.Value, element.Name.LocalName, budget, depth))
+                {
                     attribute.Remove();
+                    continue;
+                }
+                if (TryDecodeDataUri(attribute.Value, out var payload, out var mediaType)
+                    && mediaType.Contains("svg", StringComparison.OrdinalIgnoreCase))
+                {
+                    var clean = Sanitize(payload, budget, depth + 1);
+                    attribute.Value = "data:image/svg+xml;base64," + Convert.ToBase64String(clean);
+                }
                 continue;
             }
 
-            if (name.Equals("style", StringComparison.OrdinalIgnoreCase))
+            if (name.Equals("base", StringComparison.OrdinalIgnoreCase))
+            {
+                attribute.Remove();
+                continue;
+            }
+
+            if (name.Equals("style", StringComparison.OrdinalIgnoreCase)
+                || attribute.Value.Contains("url", StringComparison.OrdinalIgnoreCase)
+                || attribute.Value.Contains("javascript:", StringComparison.OrdinalIgnoreCase))
                 attribute.Value = SanitizeCss(attribute.Value);
         }
 
@@ -109,7 +128,6 @@ internal static class SvgSanitizer
         if (mediaType.Contains("svg", StringComparison.OrdinalIgnoreCase))
         {
             budget.CheckDepth(depth + 1);
-            _ = Sanitize(payload, budget, depth + 1);
             var header = HeaderInspector.InspectSvg(payload);
             budget.CheckImage(header.Width, header.Height);
             return true;
@@ -150,14 +168,16 @@ internal static class SvgSanitizer
     private static string SanitizeCss(string css)
     {
         if (string.IsNullOrWhiteSpace(css)) return "";
+        // Escaped CSS can disguise external references; discard declarations that use escapes.
+        if (css.Contains('\\'))
+            return "";
+        css = CssComments.Replace(css, "");
         if (UnsafeCss.IsMatch(css))
-            css = UnsafeCss.Replace(css, "");
+            return "";
         return CssUrl.Replace(css, match =>
         {
             var target = match.Groups[2].Value.Trim();
-            if (target.StartsWith('#') || target.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
-                return match.Value;
-            return "none";
+            return target.StartsWith('#') ? match.Value : "none";
         });
     }
 }
