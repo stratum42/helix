@@ -12,12 +12,36 @@ open Helix.Adapters.Language
 module StructuralUnits =
     let private defaultContext = 128000
     let private maxDepth = 16
+    // Rank 1 opens a chapter-level division. Rank 2 opens an article or section.
+    let private rankOne =
+        [| "chapter"; "part"; "title"; "глава"; "част"; "дял"; "poglavlje"; "dio"; "glava"; "kapitola"; "část"; "hlava"
+           "kapitel"; "del"; "afsnit"; "hoofdstuk"; "deel"; "peatükk"; "osa"; "luku"; "chapitre"; "partie"; "titre"
+           "teil"; "titel"; "κεφάλαιο"; "μέρος"; "τίτλος"; "fejezet"; "rész"; "cím"; "caibidil"; "cuid"; "capo"
+           "parte"; "titolo"; "nodaļa"; "daļa"; "skyrius"; "dalis"; "kapitolu"; "parti"; "rozdział"; "część"; "tytuł"
+           "capítulo"; "parte"; "título"; "capitol"; "parte"; "titlu"; "časť"; "poglavje"; "capítulo"; "kapitel"; "avdelning" |]
+
+    let private rankTwo =
+        [| "article"; "section"; "annex"; "schedule"; "art"; "sect"; "член"; "раздел"; "приложение"; "članak"; "odjeljak"
+           "článek"; "oddíl"; "artikel"; "afdeling"; "paragrahv"; "artikla"; "pykälä"; "section"; "annexe"; "abschnitt"
+           "anhang"; "άρθρο"; "τμήμα"; "παράρτημα"; "cikk"; "szakasz"; "airteagal"; "alt"; "articolo"; "sezione"
+           "allegato"; "pants"; "straipsnis"; "artikolu"; "artykuł"; "dział"; "załącznik"; "artigo"; "secção"; "anexo"
+           "articol"; "secțiune"; "anexă"; "článok"; "člen"; "artículo"; "sección"; "anexo"; "paragraf" |]
+
+    let private keywordPattern (words: string[]) =
+        words
+        |> Array.distinct
+        |> Array.sortByDescending (fun word -> word.Length)
+        |> Array.map Text.RegularExpressions.Regex.Escape
+        |> String.concat "|"
+
     let private legalOpener =
         Text.RegularExpressions.Regex(
-            @"^\s*(?:(§+)\s*(\d+)|(chapter|part|title|article|section|annex|schedule)\s+([0-9]+|[ivxlcdm]+)|(\d+(?:\.\d+)+)\s+\S)",
+            @"^\s*(?:(§+)\s*(\d+)|(" + keywordPattern rankOne + @")\.?\s+([0-9]+|[ivxlcdm]+)\b|(" + keywordPattern rankTwo + @")\.?\s+([0-9]+|[ivxlcdm]+)\b|(\d+(?:\.\d+)+)\s+\S)",
             Text.RegularExpressions.RegexOptions.IgnoreCase
             ||| Text.RegularExpressions.RegexOptions.CultureInvariant
             ||| Text.RegularExpressions.RegexOptions.Compiled)
+
+    let private shortOpenerLimit = 96
 
     let private arrayOrEmpty (values: 'T[]) = if isNull values then [||] else values
 
@@ -609,17 +633,18 @@ module StructuralUnits =
         else
             let lineEnd = value.IndexOfAny([| '\r'; '\n' |])
             let line = if lineEnd < 0 then value else value.Substring(0, lineEnd)
-            let matched = legalOpener.Match line
-            if not matched.Success then None
-            elif matched.Groups[1].Success then Some 2
-            elif matched.Groups[3].Success then
-                match matched.Groups[3].Value.ToLowerInvariant() with
-                | "chapter" | "part" | "title" -> Some 1
-                | _ -> Some 2
-            elif matched.Groups[5].Success then
-                let dots = matched.Groups[5].Value |> Seq.filter ((=) '.') |> Seq.length
-                Some(2 + dots)
-            else None
+            let trimmed = line.Trim()
+            if trimmed.Length = 0 || trimmed.Length > shortOpenerLimit then None
+            else
+                let matched = legalOpener.Match trimmed
+                if not matched.Success then None
+                elif matched.Groups[1].Success then Some 2
+                elif matched.Groups[3].Success then Some 1
+                elif matched.Groups[5].Success then Some 2
+                elif matched.Groups[7].Success then
+                    let dots = matched.Groups[7].Value |> Seq.filter ((=) '.') |> Seq.length
+                    Some(2 + dots)
+                else None
 
     /// Heading level, or a legal article/section opener. Numbered clauses stay inside the current subsection.
     let private sectionLevel (block: Block) =

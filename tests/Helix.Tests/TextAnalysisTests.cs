@@ -242,6 +242,39 @@ public class TextAnalysisTests
         Assert.DoesNotContain("Article 12. Liability", later.Text);
     }
 
+    [Theory]
+    [InlineData("Article 12. Liability", "The operator shall keep the consignment record for five years.", "Article 13. Appeals")]
+    [InlineData("Artikel 12. Haftung", "Der Betreiber bewahrt die Aufzeichnung fünf Jahre auf.", "Artikel 13. Rechtsbehelf")]
+    [InlineData("Άρθρο 12. Ευθύνη", "Ο φορέας διατηρεί το αρχείο για πέντε έτη.", "Άρθρο 13. Προσφυγή")]
+    public void Paragraph_typed_legal_opener_embeds_the_subsection_whole(string opener, string body, string next)
+    {
+        var article = TextBlock("p1-e1", ElementType.Paragraph, opener, 1);
+        var paragraph = TextBlock("p1-e2", ElementType.Paragraph, body, 2);
+        var following = TextBlock("p1-e3", ElementType.Paragraph, next, 3);
+        var appeal = TextBlock("p1-e4", ElementType.Paragraph, "The next division starts here.", 4);
+        var page = PageOf(article, paragraph, following, appeal);
+
+        var units = StructuralUnits.buildDocument(128000, [page]);
+        var subsection = Assert.Single(units, unit => unit.Id == "p1-e1:section");
+
+        Assert.Contains(opener, subsection.Text);
+        Assert.Contains(body, subsection.Text);
+        Assert.DoesNotContain(next, subsection.Text);
+        Assert.Equal(1, subsection.PartCount);
+        Assert.Contains(units, unit => unit.Text == body && unit.PartCount == 1);
+        Assert.Equal(ElementType.Paragraph, article.Type);
+    }
+
+    [Fact]
+    public void Unnumbered_paragraph_does_not_start_a_subsection()
+    {
+        var first = TextBlock("p1-e1", ElementType.Paragraph, "The operator shall keep the consignment record.", 1);
+        var second = TextBlock("p1-e2", ElementType.Paragraph, "The record identifies the goods and the route.", 2);
+        var units = StructuralUnits.buildDocument(128000, [PageOf(first, second)]);
+
+        Assert.DoesNotContain(units, unit => unit.Id.EndsWith(":section", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Oversized_paragraph_splits_on_sentence_boundaries()
     {
