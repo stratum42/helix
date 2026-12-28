@@ -114,11 +114,6 @@ public static class ImageSource
     {
         ct.ThrowIfCancellationRequested();
         var pages = TiffDecoder.Validate(data, budget);
-        for (var i = 0; i < pages.Count; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            using var raster = TiffDecoder.DecodePage(data, i, runtime.Buffers, runtime.Kernels, runtime, ct);
-        }
         return new TiffDocumentSource(data, pages, runtime);
     }
 
@@ -176,6 +171,8 @@ internal sealed class TiffDocumentSource(
     IReadOnlyList<TiffPageHeader> pages,
     ExecutionRuntime runtime) : IDocumentSource
 {
+    internal int DecodedPages;
+
     public DocumentKind Kind => DocumentKind.Tiff;
     public string Format => "tiff";
     public IReadOnlyList<PageDescriptor> Pages { get; } = pages
@@ -198,6 +195,7 @@ internal sealed class TiffDocumentSource(
         cancellationToken.ThrowIfCancellationRequested();
         Ensure(index);
         var raster = TiffDecoder.DecodePage(data, index, runtime.Buffers, runtime.Kernels, runtime, cancellationToken);
+        Interlocked.Increment(ref DecodedPages);
         return new RenderedPage(raster, Transform.Identity);
     }
 

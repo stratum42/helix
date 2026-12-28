@@ -225,77 +225,123 @@ module StructuralUnits =
                 || child.Type = ElementType.Diagram
                 || child.Type = ElementType.ListItem))
 
+    let private defaultTexts (block: Block) = [| lineText block |]
+
+    let private listTexts (block: Block) =
+        if arrayOrEmpty block.Children |> Array.exists (fun c -> not (Geometry.isNull c) && c.Type = ElementType.ListItem) then [||]
+        else [| lineText block |]
+
+    let private tableTexts (block: Block) =
+        if arrayOrEmpty block.Cells |> Array.exists (fun c -> not (Geometry.isNull c)) then [||]
+        else [| lineText block |]
+
+    let private formTexts (block: Block) =
+        if not (Geometry.isNull block.Form) && arrayOrEmpty block.Form.Fields |> Array.exists (fun f -> not (Geometry.isNull f)) then
+            arrayOrEmpty block.Form.Fields |> Array.map fieldText
+        else [| lineText block |]
+
+    let private messageTexts (block: Block) =
+        if Geometry.isNull block.Message then [| lineText block |]
+        else
+            let party = textOf block.Message.Party
+            let body = textOf block.Message.Body
+            let stamp = textOf block.Message.Timestamp
+            let text =
+                if party.Length = 0 then body
+                elif stamp.Length = 0 then party + ": " + body
+                else party + " (" + stamp + "): " + body
+            [| text |]
+
+    let private chartTexts (block: Block) =
+        if Geometry.isNull block.Chart || isNull block.Chart.Series || block.Chart.Series.Length = 0 then
+            [| chartOverview block |]
+        else
+            [| chartOverview block
+               yield! block.Chart.Series |> Array.map (seriesText block.Chart) |]
+
+    let private diagramTexts (block: Block) =
+        if Geometry.isNull block.Diagram then [| joinParts [| lineText block; textOf block.Interpretation |] |]
+        else
+            [| yield! arrayOrEmpty block.Diagram.Nodes |> Array.map nodeText
+               yield! arrayOrEmpty block.Diagram.Edges |> Array.map edgeText
+               textOf block.Interpretation |]
+
+    let private defaultChildren (block: Block) = arrayOrEmpty block.Children
+
+    let private tableChildren (block: Block) =
+        [| yield! arrayOrEmpty block.Children
+           for cell in arrayOrEmpty block.Cells do
+               if not (Geometry.isNull cell) then
+                   yield! arrayOrEmpty cell.Content |]
+
+    let private formChildren (block: Block) =
+        arrayOrEmpty block.Children
+        |> Array.filter (fun child -> Geometry.isNull child || child.Type <> ElementType.FormField)
+
+    let private listItemChildren (block: Block) =
+        arrayOrEmpty block.Children
+        |> Array.filter (fun child ->
+            not (Geometry.isNull child)
+            && (child.Type = ElementType.OrderedList
+                || child.Type = ElementType.UnorderedList
+                || child.Type = ElementType.Table
+                || child.Type = ElementType.Form
+                || child.Type = ElementType.Picture
+                || child.Type = ElementType.Chart
+                || child.Type = ElementType.Diagram
+                || child.Type = ElementType.ListItem))
+
+    let private textDispatch : (Block -> string[])[] =
+        [| defaultTexts      // Paragraph
+           defaultTexts      // Heading
+           listTexts         // OrderedList
+           listTexts         // UnorderedList
+           defaultTexts      // ListItem
+           defaultTexts      // Header
+           defaultTexts      // Footer
+           defaultTexts      // Caption
+           defaultTexts      // Annotation
+           tableTexts        // Table
+           (fun block -> [| pictureText block |])
+           chartTexts
+           diagramTexts
+           formTexts
+           defaultTexts      // FormField
+           defaultTexts      // Formula
+           messageTexts |]
+
+    let private childDispatch : (Block -> Block[])[] =
+        [| defaultChildren   // Paragraph
+           defaultChildren   // Heading
+           defaultChildren   // OrderedList
+           defaultChildren   // UnorderedList
+           listItemChildren
+           defaultChildren   // Header
+           defaultChildren   // Footer
+           defaultChildren   // Caption
+           defaultChildren   // Annotation
+           tableChildren
+           defaultChildren   // Picture
+           defaultChildren   // Chart
+           defaultChildren   // Diagram
+           formChildren
+           defaultChildren   // FormField
+           defaultChildren   // Formula
+           defaultChildren |] // Message
+
+    let private dispatchIndex (block: Block) =
+        let index = int block.Type
+        if index >= 0 && index < textDispatch.Length then index else 0
+
     /// Texts that belong to this element and are not delegated to children.
     let textsOf (block: Block) : string[] =
         if Geometry.isNull block then [||]
-        else
-            match block.Type with
-            | ElementType.OrderedList
-            | ElementType.UnorderedList ->
-                if arrayOrEmpty block.Children |> Array.exists (fun c -> not (Geometry.isNull c) && c.Type = ElementType.ListItem) then [||]
-                else [| lineText block |]
-            | ElementType.Table ->
-                if arrayOrEmpty block.Cells |> Array.exists (fun c -> not (Geometry.isNull c)) then [||]
-                else [| lineText block |]
-            | ElementType.Form ->
-                if not (Geometry.isNull block.Form) && arrayOrEmpty block.Form.Fields |> Array.exists (fun f -> not (Geometry.isNull f)) then
-                    arrayOrEmpty block.Form.Fields |> Array.map fieldText
-                else [| lineText block |]
-            | ElementType.FormField -> [| lineText block |]
-            | ElementType.Message ->
-                if Geometry.isNull block.Message then [| lineText block |]
-                else
-                    let party = textOf block.Message.Party
-                    let body = textOf block.Message.Body
-                    let stamp = textOf block.Message.Timestamp
-                    let text =
-                        if party.Length = 0 then body
-                        elif stamp.Length = 0 then party + ": " + body
-                        else party + " (" + stamp + "): " + body
-                    [| text |]
-            | ElementType.Picture -> [| pictureText block |]
-            | ElementType.Chart ->
-                if Geometry.isNull block.Chart || isNull block.Chart.Series || block.Chart.Series.Length = 0 then
-                    [| chartOverview block |]
-                else
-                    [| chartOverview block
-                       yield! block.Chart.Series |> Array.map (seriesText block.Chart) |]
-            | ElementType.Diagram ->
-                if Geometry.isNull block.Diagram then [| joinParts [| lineText block; textOf block.Interpretation |] |]
-                else
-                    [| yield! arrayOrEmpty block.Diagram.Nodes |> Array.map nodeText
-                       yield! arrayOrEmpty block.Diagram.Edges |> Array.map edgeText
-                       textOf block.Interpretation |]
-            | _ -> [| lineText block |]
-            |> Array.filter (fun text -> not (String.IsNullOrWhiteSpace text))
+        else textDispatch[dispatchIndex block] block |> Array.filter (fun text -> not (String.IsNullOrWhiteSpace text))
 
     /// Child blocks that should be visited after this element.
     let childrenOf (block: Block) : Block[] =
         if Geometry.isNull block then [||]
-        else
-            let children = arrayOrEmpty block.Children
-            match block.Type with
-            | ElementType.Table ->
-                [| yield! children
-                   for cell in arrayOrEmpty block.Cells do
-                       if not (Geometry.isNull cell) then
-                           yield! arrayOrEmpty cell.Content |]
-            | ElementType.Form ->
-                children
-                |> Array.filter (fun child -> Geometry.isNull child || child.Type <> ElementType.FormField)
-            | ElementType.ListItem ->
-                children
-                |> Array.filter (fun child ->
-                    not (Geometry.isNull child)
-                    && (child.Type = ElementType.OrderedList
-                        || child.Type = ElementType.UnorderedList
-                        || child.Type = ElementType.Table
-                        || child.Type = ElementType.Form
-                        || child.Type = ElementType.Picture
-                        || child.Type = ElementType.Chart
-                        || child.Type = ElementType.Diagram
-                        || child.Type = ElementType.ListItem))
-            | _ -> children
+        else childDispatch[dispatchIndex block] block
 
     /// One lexical site per structural text, without crossing element boundaries.
     type TextSite =
@@ -321,50 +367,80 @@ module StructuralUnits =
                           Language = language
                           Text = value
                           Block = block }
-            match block.Type with
-            | ElementType.Table when arrayOrEmpty block.Cells |> Array.exists (fun c -> not (Geometry.isNull c)) ->
-                let tableId = idOf block pageNumber
-                for cell in arrayOrEmpty block.Cells do
-                    if not (Geometry.isNull cell) then
-                        add (cellId tableId cell) tableId (cellOwnText cell)
-                        arrayOrEmpty cell.Content |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
-                arrayOrEmpty block.Children |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
-            | ElementType.Form when not (Geometry.isNull block.Form) && arrayOrEmpty block.Form.Fields |> Array.exists (fun f -> not (Geometry.isNull f)) ->
-                let formId = idOf block pageNumber
-                arrayOrEmpty block.Form.Fields
-                |> Array.iteri (fun i field ->
-                    if not (Geometry.isNull field) then
-                        let fieldId = if String.IsNullOrWhiteSpace field.Id then sprintf "%s-f%d" formId (i + 1) else field.Id
-                        add fieldId formId (fieldText field))
-                childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
-            | ElementType.Chart ->
-                let chartId = idOf block pageNumber
-                add chartId block.ParentId (chartOverview block)
-                if not (Geometry.isNull block.Chart) && not (isNull block.Chart.Series) then
-                    block.Chart.Series
-                    |> Array.iteri (fun i series ->
-                        if not (Geometry.isNull series) then
-                            add (sprintf "%s-s%d" chartId (i + 1)) chartId (seriesText block.Chart series))
-                childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
-            | ElementType.Diagram ->
-                let diagramId = idOf block pageNumber
-                if Geometry.isNull block.Diagram then
-                    add diagramId block.ParentId (joinParts [| lineText block; textOf block.Interpretation |])
-                else
-                    arrayOrEmpty block.Diagram.Nodes
-                    |> Array.iteri (fun i node ->
-                        if not (Geometry.isNull node) then
-                            let nodeId = if String.IsNullOrWhiteSpace node.Id then sprintf "%s-n%d" diagramId (i + 1) else node.Id
-                            add nodeId diagramId (nodeText node))
-                    arrayOrEmpty block.Diagram.Edges
-                    |> Array.iteri (fun i edge ->
-                        if not (Geometry.isNull edge) then
-                            add (sprintf "%s-e%d" diagramId (i + 1)) diagramId (edgeText edge))
-                    add diagramId block.ParentId (textOf block.Interpretation)
-                childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
-            | _ ->
-                textsOf block |> Array.iter (fun text -> add (idOf block pageNumber) block.ParentId text)
-                childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
+            siteDispatch[dispatchIndex block] pageNumber block depth output add
+
+    and private defaultSites pageNumber block depth output (add: string -> string -> string -> unit) =
+        textsOf block |> Array.iter (fun text -> add (idOf block pageNumber) block.ParentId text)
+        childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
+
+    and private tableSites pageNumber block depth output (add: string -> string -> string -> unit) =
+        if arrayOrEmpty block.Cells |> Array.exists (fun c -> not (Geometry.isNull c)) then
+            let tableId = idOf block pageNumber
+            for cell in arrayOrEmpty block.Cells do
+                if not (Geometry.isNull cell) then
+                    add (cellId tableId cell) tableId (cellOwnText cell)
+                    arrayOrEmpty cell.Content |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
+            arrayOrEmpty block.Children |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
+        else
+            defaultSites pageNumber block depth output add
+
+    and private formSites pageNumber block depth output (add: string -> string -> string -> unit) =
+        if not (Geometry.isNull block.Form) && arrayOrEmpty block.Form.Fields |> Array.exists (fun f -> not (Geometry.isNull f)) then
+            let formId = idOf block pageNumber
+            arrayOrEmpty block.Form.Fields
+            |> Array.iteri (fun i field ->
+                if not (Geometry.isNull field) then
+                    let fieldId = if String.IsNullOrWhiteSpace field.Id then sprintf "%s-f%d" formId (i + 1) else field.Id
+                    add fieldId formId (fieldText field))
+            childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
+        else
+            defaultSites pageNumber block depth output add
+
+    and private chartSites pageNumber block depth output (add: string -> string -> string -> unit) =
+        let chartId = idOf block pageNumber
+        add chartId block.ParentId (chartOverview block)
+        if not (Geometry.isNull block.Chart) && not (isNull block.Chart.Series) then
+            block.Chart.Series
+            |> Array.iteri (fun i series ->
+                if not (Geometry.isNull series) then
+                    add (sprintf "%s-s%d" chartId (i + 1)) chartId (seriesText block.Chart series))
+        childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
+
+    and private diagramSites pageNumber block depth output (add: string -> string -> string -> unit) =
+        let diagramId = idOf block pageNumber
+        if Geometry.isNull block.Diagram then
+            add diagramId block.ParentId (joinParts [| lineText block; textOf block.Interpretation |])
+        else
+            arrayOrEmpty block.Diagram.Nodes
+            |> Array.iteri (fun i node ->
+                if not (Geometry.isNull node) then
+                    let nodeId = if String.IsNullOrWhiteSpace node.Id then sprintf "%s-n%d" diagramId (i + 1) else node.Id
+                    add nodeId diagramId (nodeText node))
+            arrayOrEmpty block.Diagram.Edges
+            |> Array.iteri (fun i edge ->
+                if not (Geometry.isNull edge) then
+                    add (sprintf "%s-e%d" diagramId (i + 1)) diagramId (edgeText edge))
+            add diagramId block.ParentId (textOf block.Interpretation)
+        childrenOf block |> Array.iter (fun child -> collectSites pageNumber child (depth + 1) output)
+
+    and private siteDispatch : (int -> Block -> int -> ResizeArray<TextSite> -> (string -> string -> string -> unit) -> unit)[] =
+        [| defaultSites
+           defaultSites
+           defaultSites
+           defaultSites
+           defaultSites
+           defaultSites
+           defaultSites
+           defaultSites
+           defaultSites
+           tableSites
+           defaultSites
+           chartSites
+           diagramSites
+           formSites
+           defaultSites
+           defaultSites
+           defaultSites |]
 
     /// Collects structural texts for lexing and trigram generation.
     let sites (page: Page) : TextSite[] =
@@ -380,9 +456,13 @@ module StructuralUnits =
           Finish: int
           Protected: bool }
 
-    let private isSentenceEnd (text: string) (index: int) =
+    let private inFormula (ranges: struct (int * int)[]) (index: int) =
+        ranges
+        |> Array.exists (fun struct (start, length) -> index >= start && index < start + length)
+
+    let private isSentenceEnd (text: string) (ranges: struct (int * int)[]) (index: int) =
         if index < 0 || index >= text.Length then false
-        elif FormulaScan.Contains(text, index) then false
+        elif inFormula ranges index then false
         else
             match text[index] with
             | '.' | '!' | '?' | '\u2026' | '\u037E' ->
@@ -403,12 +483,12 @@ module StructuralUnits =
         if parts.Count = 0 && text.Length > 0 then parts.Add(struct (0, text.Length))
         parts.ToArray()
 
-    let private splitSentences (text: string) (start: int) (finish: int) =
+    let private splitSentences (text: string) (ranges: struct (int * int)[]) (start: int) (finish: int) =
         let parts = ResizeArray<struct (int * int)>()
         let mutable cursor = start
         let mutable i = start
         while i < finish do
-            if isSentenceEnd text i then
+            if isSentenceEnd text ranges i then
                 let mutable endAt = i + 1
                 while endAt < finish && Char.IsWhiteSpace text[endAt] do
                     endAt <- endAt + 1
@@ -446,21 +526,21 @@ module StructuralUnits =
     let private fits (counter: Func<string, int>) (text: string) (start: int) (finish: int) (budget: int) =
         countOf counter (text.Substring(start, max 0 (finish - start))) <= budget
 
-    let rec private expand (counter: Func<string, int>) (text: string) (start: int) (finish: int) (budget: int) (stage: int) : Atom[] =
+    let rec private expand (counter: Func<string, int>) (text: string) (ranges: struct (int * int)[]) (start: int) (finish: int) (budget: int) (stage: int) : Atom[] =
         if finish <= start then [||]
         elif fits counter text start finish budget then [| { Start = start; Finish = finish; Protected = false } |]
         elif stage = 0 then
             splitLines (text.Substring(start, finish - start))
-            |> Array.collect (fun struct (a, b) -> expand counter text (start + a) (start + b) budget 1)
+            |> Array.collect (fun struct (a, b) -> expand counter text ranges (start + a) (start + b) budget 1)
         elif stage = 1 then
-            splitSentences text start finish
-            |> Array.collect (fun struct (a, b) -> expand counter text a b budget 2)
+            splitSentences text ranges start finish
+            |> Array.collect (fun struct (a, b) -> expand counter text ranges a b budget 2)
         elif stage = 2 then
             let atoms = lexemeAtoms text start finish
             atoms
             |> Array.collect (fun atom ->
                 if fits counter text atom.Start atom.Finish budget then [| atom |]
-                else expand counter text atom.Start atom.Finish budget 3)
+                else expand counter text ranges atom.Start atom.Finish budget 3)
         else
             graphemeAtoms text start finish
 
@@ -481,8 +561,8 @@ module StructuralUnits =
             parts.Add(struct (start, finish))
             parts.ToArray()
 
-    let private insideFormula (text: string) (start: int) (finish: int) =
-        FormulaScan.Find text
+    let private insideFormula (ranges: struct (int * int)[]) (start: int) (finish: int) =
+        ranges
         |> Array.exists (fun struct (formulaStart, formulaLength) ->
             start < formulaStart + formulaLength && finish > formulaStart && not (start <= formulaStart && finish >= formulaStart + formulaLength))
 
@@ -491,13 +571,13 @@ module StructuralUnits =
         if value.Length = 0 then [||]
         elif countOf counter value <= budget then [| struct (0, value.Length) |]
         else
-            let atoms = expand counter value 0 value.Length budget 0
+            let ranges = FormulaScan.Find value
+            let atoms = expand counter value ranges 0 value.Length budget 0
             let packed = pack counter value atoms budget
             packed
             |> Array.collect (fun struct (start, finish) ->
-                if not (insideFormula value start finish) then [| struct (start, finish) |]
+                if not (insideFormula ranges start finish) then [| struct (start, finish) |]
                 else
-                    let ranges = FormulaScan.Find value
                     let hit = ranges |> Array.find (fun struct (formulaStart, formulaLength) -> start < formulaStart + formulaLength && finish > formulaStart)
                     let struct (formulaStart, formulaLength) = hit
                     [| if start < formulaStart then struct (start, formulaStart)
@@ -742,24 +822,52 @@ module StructuralUnits =
 
     let rec private collectSectionText (block: Block) (depth: int) (lines: ResizeArray<string>) =
         if depth <= maxDepth && not (Geometry.isNull block) then
-            match block.Type with
-            | ElementType.Table when arrayOrEmpty block.Cells |> Array.exists (fun cell -> not (Geometry.isNull cell)) ->
-                for cell in arrayOrEmpty block.Cells do
-                    if not (Geometry.isNull cell) then
-                        let own = cellOwnText cell
-                        if own.Length > 0 then lines.Add own
-                        arrayOrEmpty cell.Content |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
-                arrayOrEmpty block.Children |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
-            | ElementType.Form when not (Geometry.isNull block.Form) ->
-                arrayOrEmpty block.Form.Fields
-                |> Array.iter (fun field ->
-                    if not (Geometry.isNull field) then
-                        let text = fieldText field
-                        if text.Length > 0 then lines.Add text)
-                childrenOf block |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
-            | _ ->
-                textsOf block |> Array.iter (fun text -> if not (String.IsNullOrWhiteSpace text) then lines.Add text)
-                childrenOf block |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+            sectionDispatch[dispatchIndex block] block depth lines
+
+    and private defaultSection (block: Block) (depth: int) (lines: ResizeArray<string>) =
+        textsOf block |> Array.iter (fun text -> if not (String.IsNullOrWhiteSpace text) then lines.Add text)
+        childrenOf block |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+
+    and private tableSection (block: Block) (depth: int) (lines: ResizeArray<string>) =
+        if arrayOrEmpty block.Cells |> Array.exists (fun cell -> not (Geometry.isNull cell)) then
+            for cell in arrayOrEmpty block.Cells do
+                if not (Geometry.isNull cell) then
+                    let own = cellOwnText cell
+                    if own.Length > 0 then lines.Add own
+                    arrayOrEmpty cell.Content |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+            arrayOrEmpty block.Children |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+        else
+            defaultSection block depth lines
+
+    and private formSection (block: Block) (depth: int) (lines: ResizeArray<string>) =
+        if not (Geometry.isNull block.Form) then
+            arrayOrEmpty block.Form.Fields
+            |> Array.iter (fun field ->
+                if not (Geometry.isNull field) then
+                    let text = fieldText field
+                    if text.Length > 0 then lines.Add text)
+            childrenOf block |> Array.iter (fun child -> collectSectionText child (depth + 1) lines)
+        else
+            defaultSection block depth lines
+
+    and private sectionDispatch : (Block -> int -> ResizeArray<string> -> unit)[] =
+        [| defaultSection
+           defaultSection
+           defaultSection
+           defaultSection
+           defaultSection
+           defaultSection
+           defaultSection
+           defaultSection
+           defaultSection
+           tableSection
+           defaultSection
+           defaultSection
+           defaultSection
+           formSection
+           defaultSection
+           defaultSection
+           defaultSection |]
 
     let private sectionText (blocks: Block[]) =
         let lines = ResizeArray<string>()
@@ -844,24 +952,23 @@ module StructuralUnits =
     let build (maxContextTokens: int) (page: Page) : EmbeddingUnit[] =
         buildWith null maxContextTokens page
 
+    /// Combines per-page element units, then adds one unit for each heading or legal subsection.
+    let finishDocument (counter: Func<string, int>) (maxContextTokens: int) (pages: Page[]) (pageUnits: EmbeddingUnit[][]) : EmbeddingUnit[] =
+        if isNull pages || pages.Length = 0 then [||]
+        else
+            let output = ResizeArray<EmbeddingUnit>()
+            if not (isNull pageUnits) then
+                for units in pageUnits do
+                    if not (isNull units) then output.AddRange units
+            emitSections counter maxContextTokens pages output
+            output.ToArray()
+
     /// Builds element units for every page, then one unit for each heading or legal subsection.
     /// A subsection includes its heading and the following content up to the next heading of the same or higher rank,
     /// including content that continues on a later page.
     let buildDocumentWith (counter: Func<string, int>) (maxContextTokens: int) (pages: Page[]) : EmbeddingUnit[] =
         if isNull pages || pages.Length = 0 then [||]
-        else
-            let output = ResizeArray<EmbeddingUnit>()
-            for page in pages do
-                if not (Geometry.isNull page) && not (isNull page.Blocks) then
-                    let ctx =
-                        { PageNumber = page.Number
-                          Budget = contextOf maxContextTokens
-                          Count = counter
-                          Output = output }
-                    for block in page.Blocks do
-                        visit ctx block 0
-            emitSections counter maxContextTokens pages output
-            output.ToArray()
+        else finishDocument counter maxContextTokens pages (pages |> Array.map (buildWith counter maxContextTokens))
 
     let buildDocument (maxContextTokens: int) (pages: Page[]) : EmbeddingUnit[] =
         buildDocumentWith null maxContextTokens pages

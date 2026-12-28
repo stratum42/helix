@@ -75,7 +75,7 @@ public sealed class ImagePreprocessor : IImagePreprocessor
 
     private ImageProfile Classify(Raster image, CancellationToken ct)
     {
-        var gray = GrayPlane.FromRaster(image, _runtime.Kernels, _runtime, ct).Downsample(320);
+        var gray = GrayPlane.FromRaster(image, _runtime.Kernels, _runtime, ct).Downsample(320, _runtime, ct);
         var histogram = new int[16];
         long sum = 0;
         long sumSq = 0;
@@ -147,7 +147,7 @@ public sealed class ImagePreprocessor : IImagePreprocessor
 
     private (Raster Color, Transform ToSource, string? Step) CorrectQuarterTurn(Raster source, CancellationToken ct)
     {
-        var gray = GrayPlane.FromRaster(source, _runtime.Kernels, _runtime, ct).Downsample(480);
+        var gray = GrayPlane.FromRaster(source, _runtime.Kernels, _runtime, ct).Downsample(480, _runtime, ct);
         double Score(int turns)
         {
             var width = turns % 2 == 0 ? gray.Width : gray.Height;

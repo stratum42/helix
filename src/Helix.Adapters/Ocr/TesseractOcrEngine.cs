@@ -29,14 +29,14 @@ internal sealed class TesseractOcrEngine : IOcrEngine
 
     public string Name => "tesseract";
 
-    public OcrHypothesis Recognize(Raster image, OcrScript script, ImageProfile profile, CancellationToken cancellationToken)
+    public async Task<OcrHypothesis> Recognize(Raster image, OcrScript script, ImageProfile profile, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         _ = script;
 
         var png = EncodePng(image);
-        _slots.Wait(cancellationToken);
+        await _slots.WaitAsync(cancellationToken).ConfigureAwait(false);
         TesseractEngine? engine = null;
         try
         {

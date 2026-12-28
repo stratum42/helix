@@ -1,6 +1,7 @@
 using System.Runtime.Intrinsics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using Helix.Adapters.Runtime;
 
 namespace Helix.Adapters.Imaging;
@@ -74,6 +75,9 @@ internal sealed class VectorKernels128 : ScalarKernels
             StoreBytes(destination, p, (LoadPixels(bgra, p) >> shift) & mask);
         base.Channel(bgra[(p * 4)..], destination[p..], channel);
     }
+
+    public override void ApplyLookup(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> lookup) =>
+        VectorLookup.Apply(source, destination, lookup, Vector128<byte>.Count);
 
     public override void Invert(Span<byte> gray)
     {
@@ -311,6 +315,9 @@ internal sealed class VectorKernels256 : ScalarKernels
         base.Channel(bgra[(p * 4)..], destination[p..], channel);
     }
 
+    public override void ApplyLookup(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> lookup) =>
+        VectorLookup.Apply(source, destination, lookup, Vector256<byte>.Count);
+
     public override void Invert(Span<byte> gray)
     {
         var i = 0;
@@ -547,6 +554,9 @@ internal sealed class VectorKernels512 : ScalarKernels
         base.Channel(bgra[(p * 4)..], destination[p..], channel);
     }
 
+    public override void ApplyLookup(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> lookup) =>
+        VectorLookup.Apply(source, destination, lookup, Vector512<byte>.Count);
+
     public override void Invert(Span<byte> gray)
     {
         var i = 0;
@@ -712,5 +722,51 @@ internal sealed class VectorKernels512 : ScalarKernels
             StorePixels(bgra, p, v | (v << 8) | (v << 16) | Vector512.Create(0xff000000u));
         }
         base.ToBgra(gray[p..], bgra[(p * 4)..]);
+    }
+}
+
+internal static class VectorLookup
+{
+    public static unsafe void Apply(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> lookup, int chunk)
+    {
+        var length = Math.Min(source.Length, destination.Length);
+        var i = 0;
+        fixed (byte* src = source)
+        fixed (byte* dst = destination)
+        fixed (byte* lut = lookup)
+        {
+            if (Avx2.IsSupported && lookup.Length >= 256)
+            {
+                int* table = stackalloc int[256];
+                for (var k = 0; k < 256; k++)
+                    table[k] = lut[k];
+
+                for (; i <= length - 8; i += 8)
+                    Gather8(src + i, dst + i, table);
+            }
+            else
+            {
+                for (; i <= length - chunk; i += chunk)
+                {
+                    for (var k = 0; k < chunk; k++)
+                        dst[i + k] = lut[src[i + k]];
+                }
+            }
+
+            for (; i < length; i++)
+                dst[i] = lut[src[i]];
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe void Gather8(byte* source, byte* destination, int* table)
+    {
+        ulong packed;
+        Unsafe.CopyBlockUnaligned(&packed, source, 8);
+        var indices = Avx2.ConvertToVector256Int32(Vector128.CreateScalar(packed).AsByte());
+        var gathered = Avx2.GatherVector256(table, indices, 4);
+        var shorts = Sse2.PackSignedSaturate(gathered.GetLower(), gathered.GetUpper());
+        var bytes = Sse2.PackUnsignedSaturate(shorts, Vector128<short>.Zero);
+        Unsafe.CopyBlockUnaligned(destination, &bytes, 8);
     }
 }

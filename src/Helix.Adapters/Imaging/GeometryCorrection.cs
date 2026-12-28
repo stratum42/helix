@@ -21,7 +21,7 @@ internal static class GeometryCorrection
         }
 
         var gray = GrayPlane.FromRaster(source, runtime.Kernels, runtime, cancellationToken);
-        var sample = gray.Downsample(720);
+        var sample = gray.Downsample(720, runtime, cancellationToken);
         if (!TryFindQuad(sample, out var quad))
             return (source, Transform.Identity, null);
 
@@ -59,7 +59,7 @@ internal static class GeometryCorrection
             }
         }
 
-        var gray = GrayPlane.FromRaster(source, runtime.Kernels, runtime, cancellationToken).Downsample(640);
+        var gray = GrayPlane.FromRaster(source, runtime.Kernels, runtime, cancellationToken).Downsample(640, runtime, cancellationToken);
         var bestAngle = 0.0;
         var bestScore = double.MinValue;
         for (var angle = -12.0; angle <= 12.0; angle += 0.5)

@@ -39,6 +39,24 @@ public class FuzzRegressionTests
     }
 
     [Fact]
+    public async Task Mutated_tiff_decode_returns_a_typed_error()
+    {
+        using var server = new FakeVisionServer();
+        var config = HelixConfiguration.Default;
+        config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
+        config.PrimaryVision = server.Endpoint();
+        var data = Convert.FromBase64String(
+            "SUkqAIoAAAAAAAAAAAAAAIA/4FA4JBYNB4RCYVC4ZDYdD4hEYlE4pFYtF4xGY1G45HY9H5BIZFI5JJX+AJRKZVK5ZLZdL5hMZlM5pNZtN5xOZ1O55PZ9P6BQaFQ6JRaNR5rJqVS6ZTadT6hUalU6pVatV6xWa1W65Xa9X7BYbFY7JZbNZ7RaYVAQCgAAAQMAAQAAAEAAAAABAQMAAQAAADAAAAACAQMAAQAAAAgAAAADAQMAAQAAAAUAAAAGAQMAAQAAAAEAAAARAQQAAQAAABAAAAAVAQMAAwAAAAEAAAAWAQMAAQAAADAAAAAXAQQAAQAAAHoAAAAcAQMAAQAAAAEAAACCAQAAgD/gUDgkFg0HhEJhULhkNh0PiERiUTikVi0XjEZjUbjkdj0fkEhkUjkklf4AlEplUrlktl0vmExmUzmm1m03nE5nU7nk9n0/oFBoVDolFo1HmsmpVLplNp1PqFRqVTqlVq1XrFZrVbrldr1fsFhsVjslls1ntFphUBAKAAABAwABAAAAQAAAAAEBAwABAAAAMAAAAAIBAwABAAAACAAAAAMBAwABAAAABQAAAAYBAwABAAAAAQAAABEBBAABAAAACAEAABUBAwABAAAAAQAAABYBAwABAAAAMAAAABcBBAABAAAAegAAABwBAwABAAAAAQAAAAAAAAA=");
+        using var stream = new MemoryStream(data);
+        var result = await new HelixExtractor().ExtractAsync(stream, config);
+        if (result.Succeeded)
+            Assert.NotNull(result.Document);
+        else
+            Assert.NotEqual(HelixErrorKind.InternalFailure, result.Error.Kind);
+    }
+
+    [Fact]
     public async Task Svg_infinite_transform_does_not_produce_non_finite_bounds()
     {
         using var server = new FakeVisionServer();

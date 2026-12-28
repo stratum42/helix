@@ -21,6 +21,7 @@ internal sealed class PaddleOcrEngine : IOcrEngine
     private readonly PaddleOcrOptions _options;
     private readonly Lazy<PaddleOcrAll>[] _models;
     private readonly Func<PaddleOcrAll>[] _loaders;
+    private readonly SemaphoreSlim[] _modelGates;
     private readonly object _gate = new();
     private bool _disposed;
 
@@ -47,11 +48,12 @@ internal sealed class PaddleOcrEngine : IOcrEngine
             CreateLoader(PaddleModelKind.GreekV5),
             CreateLoader(PaddleModelKind.CyrillicV5)
         ];
+        _modelGates = [new SemaphoreSlim(1, 1), new SemaphoreSlim(1, 1), new SemaphoreSlim(1, 1)];
     }
 
     public string Name => "paddle";
 
-    public OcrHypothesis Recognize(Raster image, OcrScript script, ImageProfile profile, CancellationToken cancellationToken)
+    public async Task<OcrHypothesis> Recognize(Raster image, OcrScript script, ImageProfile profile, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
@@ -60,26 +62,35 @@ internal sealed class PaddleOcrEngine : IOcrEngine
             throw new HelixException(HelixErrorKind.InvalidConfiguration, $"OCR script '{script}' is not enabled for this invocation.");
 
         var kind = OcrLanguageRouting.ModelFor(script);
-        var engine = _models[(int)kind].Value;
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var result = engine.Run(
-            image.Pixels,
-            image.Width,
-            image.Height,
-            image.Stride,
-            ImagePixelFormat.Bgra32,
-            new PaddleOcrRunOptions { ReturnCtcAlignment = true });
-
-        var (engineName, modelVersion) = Labels[(int)kind];
-        var tokens = new List<RecognizedToken>();
-        foreach (var line in result.Lines)
+        var gate = _modelGates[(int)kind];
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
+            var engine = _models[(int)kind].Value;
             cancellationToken.ThrowIfCancellationRequested();
-            tokens.AddRange(WordTokenizer.FromLine(line, engineName, modelVersion, image.Width, image.Height));
-        }
 
-        return new OcrHypothesis(engineName, "standard", [.. tokens], []);
+            var result = engine.Run(
+                image.Pixels,
+                image.Width,
+                image.Height,
+                image.Stride,
+                ImagePixelFormat.Bgra32,
+                new PaddleOcrRunOptions { ReturnCtcAlignment = true });
+
+            var (engineName, modelVersion) = Labels[(int)kind];
+            var tokens = new List<RecognizedToken>();
+            foreach (var line in result.Lines)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                tokens.AddRange(WordTokenizer.FromLine(line, engineName, modelVersion, image.Width, image.Height));
+            }
+
+            return new OcrHypothesis(engineName, "standard", [.. tokens], []);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public void Dispose()
@@ -94,6 +105,8 @@ internal sealed class PaddleOcrEngine : IOcrEngine
                 if (model.IsValueCreated)
                     model.Value.Dispose();
             }
+            foreach (var gate in _modelGates)
+                gate.Dispose();
         }
     }
 

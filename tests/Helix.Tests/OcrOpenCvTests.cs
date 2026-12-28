@@ -82,6 +82,7 @@ public class OcrOpenCvTests
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = true;
         config.TesseractEnabled = true;
+        config.MaxDegreeOfParallelism = 4;
         config.Languages = ["en"];
         config.PrimaryVision = server.Endpoint();
         var pages = new[] { new PageImage { PageNumber = 1, Bytes = FixtureFactory.TextPng("HELIX"), MediaType = "image/png" } };
@@ -89,6 +90,39 @@ public class OcrOpenCvTests
         Assert.True(result.Succeeded, result.Error?.Message);
         var text = string.Join(" ", result.Document.Pages.SelectMany(page => page.Blocks).Select(block => block.Text));
         Assert.Contains("HELIX", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Parallel_ocr_returns_both_engines()
+    {
+        var probe = HelixConfiguration.Default;
+        probe.Languages = ["en"];
+        if (!TessDataCatalog.TryResolve(probe, out _, out _))
+            return;
+
+        var config = HelixConfiguration.Default;
+        config.ProgrammaticOcrEnabled = true;
+        config.TesseractEnabled = true;
+        config.MaxDegreeOfParallelism = 4;
+        config.Languages = ["en"];
+        using var runtime = new ExecutionRuntime(config.MaxDegreeOfParallelism, config.MaxMemoryBytes, CancellationToken.None);
+        using var raster = RasterCodec.Decode(FixtureFactory.TextPng("HELIX"), new SecurityBudget(config), runtime);
+        var engines = OcrEngineFactory.Create(config);
+        try
+        {
+            Assert.Contains(engines, engine => engine.Name == "tesseract");
+            Assert.Contains(engines, engine => engine.Name == "paddle");
+            var results = await Task.WhenAll(engines.Select(engine =>
+                engine.Recognize(raster, OcrScript.Latin, ImageProfile.Screenshot, CancellationToken.None)));
+            Assert.Equal(engines.Count, results.Length);
+            Assert.Contains(results, result => result.Engine.Contains("tesseract", StringComparison.OrdinalIgnoreCase) && result.Tokens.Length > 0);
+            Assert.Contains(results, result => result.Engine.Contains("paddle", StringComparison.OrdinalIgnoreCase) && result.Tokens.Length > 0);
+        }
+        finally
+        {
+            foreach (var engine in engines)
+                engine.Dispose();
+        }
     }
 
     [Fact]

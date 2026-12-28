@@ -33,7 +33,7 @@ The checkpoint fingerprint hashes the document bytes and the settings that chang
 
 ## Execution parallelism
 
-OCR engines, handwriting variants, vision requests, and independent figures run as explicit fork-and-join operations. Vision requests use a separate limit and do not hold CPU permits while waiting for the network.
+OCR engines, handwriting variants, vision requests, independent figures, and per-page embedding units run as explicit fork-and-join operations. OCR job parallelism is the smaller of the job count and the runtime CPU limit. Tesseract waits for a free engine with an asynchronous slot, and each PaddleOCR model admits one recognition at a time. Vision requests use a separate limit and do not hold CPU permits while waiting for the network.
 
 ## Sequential operations
 
@@ -42,6 +42,7 @@ OCR engines, handwriting variants, vision requests, and independent figures run 
 - Final reading-order assembly uses recursive spatial cuts, except for Word and native email pages, which keep source order.
 - Relationships between pages are linked after all pages are available, because they depend on adjacent pages.
 - Failure handling waits for every worker before disposing the document and runtime.
+- PDF page load and render take a document lock. PdfPig page access is serialized per document.
 
 ## Diagnostics
 

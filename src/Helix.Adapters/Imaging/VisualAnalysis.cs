@@ -33,7 +33,7 @@ public static class VisualAnalysis
         }
 
         var gray = GrayPlane.FromRaster(color, runtime.Kernels, runtime, ct);
-        var sample = gray.Downsample(480);
+        var sample = gray.Downsample(480, runtime, ct);
         var scaleX = color.Width / (double)sample.Width;
         var scaleY = color.Height / (double)sample.Height;
         var mask = new byte[sample.Width * sample.Height];
@@ -119,26 +119,32 @@ public static class VisualAnalysis
             lock (horizontal) horizontal.AddRange(local);
         });
 
-        for (var x = 0; x < color.Width; x++)
+        runtime.ForRows(color.Height, color.Width, ct, (start, end) =>
         {
-            ct.ThrowIfCancellationRequested();
-            var y = 0;
-            while (y < color.Height)
+            var local = new List<BoundingBox>();
+            for (var x = start; x < end; x++)
             {
-                while (y < color.Height && gray.Row(y)[x] > 96) y++;
-                var startY = y;
-                while (y < color.Height && gray.Row(y)[x] <= 96) y++;
-                if (y - startY >= minV)
-                    vertical.Add(BoundingBox.FromEdges(x, startY, x + 1, y));
+                var y = 0;
+                while (y < color.Height)
+                {
+                    while (y < color.Height && gray.Row(y)[x] > 96) y++;
+                    var startY = y;
+                    while (y < color.Height && gray.Row(y)[x] <= 96) y++;
+                    if (y - startY >= minV)
+                        local.Add(BoundingBox.FromEdges(x, startY, x + 1, y));
+                }
             }
-        }
+            if (local.Count == 0) return;
+            lock (vertical) vertical.AddRange(local);
+        });
 
         return new RuledLines(MergeLines(horizontal, horizontal: true), MergeLines(vertical, horizontal: false));
     }
 
-    public static double HandwritingScore(Raster color, BoundingBox lineBounds)
+    public static double HandwritingScore(Raster color, BoundingBox lineBounds, IPixelKernels? kernels = null)
     {
         ArgumentNullException.ThrowIfNull(color);
+        kernels ??= PixelKernels.Select();
         var left = Math.Clamp((int)Math.Floor(lineBounds.X), 0, color.Width - 1);
         var top = Math.Clamp((int)Math.Floor(lineBounds.Y), 0, color.Height - 1);
         var right = Math.Clamp((int)Math.Ceiling(lineBounds.Right), left + 1, color.Width);
@@ -150,16 +156,17 @@ public static class VisualAnalysis
         var ink = new bool[width * height];
         var colored = 0;
         var inkCount = 0;
+        Span<byte> luminance = width <= 256 ? stackalloc byte[width] : new byte[width];
         for (var y = 0; y < height; y++)
         {
             var row = color.Row(top + y);
+            kernels.Luminance(row.Slice(left * 4, width * 4), luminance);
             for (var x = 0; x < width; x++)
             {
                 var i = (left + x) * 4;
                 int b = row[i], g = row[i + 1], r = row[i + 2];
-                var luminance = (b * 29 + g * 150 + r * 77) >> 8;
                 var saturation = Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b));
-                if (luminance < 160 || (saturation > 70 && luminance < 210))
+                if (luminance[x] < 160 || (saturation > 70 && luminance[x] < 210))
                 {
                     ink[y * width + x] = true;
                     inkCount++;
@@ -349,14 +356,22 @@ public static class VisualAnalysis
             return ElementType.Chart;
         using var crop = color.Crop(Clamp(bounds, color));
         var lines = DetectLines(crop, runtime, ct);
-        if (lines.Horizontal.Length >= 2 && lines.Vertical.Length >= 2)
-            return ElementType.Table;
-        if (HasBoxes(crop))
-            return ElementType.Form;
-        if (EdgeDensity(crop) > 0.18 && ColorSpread(crop) < 40)
-            return ElementType.Diagram;
+        foreach (var rule in Classifiers)
+        {
+            if (rule.Matches(crop, lines))
+                return rule.Type;
+        }
         return ElementType.Picture;
     }
+
+    private readonly record struct Classifier(Func<Raster, RuledLines, bool> Matches, ElementType Type);
+
+    private static readonly Classifier[] Classifiers =
+    [
+        new((crop, lines) => lines.Horizontal.Length >= 2 && lines.Vertical.Length >= 2, ElementType.Table),
+        new((crop, _) => HasBoxes(crop), ElementType.Form),
+        new((crop, _) => EdgeDensity(crop) > 0.18 && ColorSpread(crop) < 40, ElementType.Diagram)
+    ];
 
     private static List<(int X, int Y, int Width, int Height)> DetectBars(Raster crop)
     {

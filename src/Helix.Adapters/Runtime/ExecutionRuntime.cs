@@ -87,6 +87,31 @@ public sealed class ExecutionRuntime : IDisposable
     public Task CpuAsync(string stage, int page, Action<CancellationToken> work) =>
         CpuAsync(stage, page, token => { work(token); return true; });
 
+    public async Task<T> CpuTaskAsync<T>(string stage, int page, Func<CancellationToken, Task<T>> work)
+    {
+        var queued = Stopwatch.GetTimestamp();
+        await _cpu.WaitAsync(Token).ConfigureAwait(false);
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            Interlocked.Increment(ref _activeCpu);
+            try
+            {
+                Token.ThrowIfCancellationRequested();
+                return await work(Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeCpu);
+            }
+        }
+        finally
+        {
+            _cpu.Release();
+            Trace(stage, page, queued, started);
+        }
+    }
+
     public async Task<T> VisionAsync<T>(string stage, int page, Func<CancellationToken, Task<T>> work)
     {
         var queued = Stopwatch.GetTimestamp();

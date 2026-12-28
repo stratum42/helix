@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics;
 using Helix.Adapters.Contracts;
 using Helix.Adapters.Runtime;
 
@@ -40,7 +41,7 @@ internal sealed class GrayPlane
         return raster;
     }
 
-    public GrayPlane Downsample(int maxEdge)
+    public GrayPlane Downsample(int maxEdge, ExecutionRuntime runtime, CancellationToken cancellationToken)
     {
         var edge = Math.Max(Width, Height);
         if (edge <= maxEdge) return this;
@@ -48,14 +49,17 @@ internal sealed class GrayPlane
         var width = Math.Max(1, (int)Math.Round(Width * scale));
         var height = Math.Max(1, (int)Math.Round(Height * scale));
         var dest = new GrayPlane(width, height);
-        for (var y = 0; y < height; y++)
+        runtime.ForRows(width, height, cancellationToken, (start, end) =>
         {
-            var srcY = Math.Min(Height - 1, (int)(y / scale));
-            var src = Row(srcY);
-            var dst = dest.Row(y);
-            for (var x = 0; x < width; x++)
-                dst[x] = src[Math.Min(Width - 1, (int)(x / scale))];
-        }
+            for (var y = start; y < end; y++)
+            {
+                var srcY = Math.Min(Height - 1, (int)(y / scale));
+                var src = Row(srcY);
+                var dst = dest.Row(y);
+                for (var x = 0; x < width; x++)
+                    dst[x] = src[Math.Min(Width - 1, (int)(x / scale))];
+            }
+        });
         return dest;
     }
 }
@@ -70,20 +74,11 @@ internal static class PixelMath
 
     public static void SampleBgra(Raster raster, double x, double y, out byte b, out byte g, out byte r, out byte a)
     {
-        x = Math.Clamp(x, 0, raster.Width - 1);
-        y = Math.Clamp(y, 0, raster.Height - 1);
-        var x0 = (int)Math.Floor(x);
-        var y0 = (int)Math.Floor(y);
-        var x1 = Math.Min(raster.Width - 1, x0 + 1);
-        var y1 = Math.Min(raster.Height - 1, y0 + 1);
-        var fx = x - x0;
-        var fy = y - y0;
-        var p00 = raster.Row(y0);
-        var p10 = raster.Row(y1);
-        b = Lerp(p00[x0 * 4], p00[x1 * 4], p10[x0 * 4], p10[x1 * 4], fx, fy);
-        g = Lerp(p00[x0 * 4 + 1], p00[x1 * 4 + 1], p10[x0 * 4 + 1], p10[x1 * 4 + 1], fx, fy);
-        r = Lerp(p00[x0 * 4 + 2], p00[x1 * 4 + 2], p10[x0 * 4 + 2], p10[x1 * 4 + 2], fx, fy);
-        a = Lerp(p00[x0 * 4 + 3], p00[x1 * 4 + 3], p10[x0 * 4 + 3], p10[x1 * 4 + 3], fx, fy);
+        var value = SampleVector(raster, x, y);
+        b = (byte)value[0];
+        g = (byte)value[1];
+        r = (byte)value[2];
+        a = (byte)value[3];
     }
 
     public static Raster Warp(Raster source, int width, int height, Transform toSource, ExecutionRuntime runtime, CancellationToken cancellationToken)
@@ -97,22 +92,39 @@ internal static class PixelMath
                 for (var x = 0; x < width; x++)
                 {
                     var (sx, sy) = toSource.Map(x + 0.5, y + 0.5);
-                    SampleBgra(source, sx - 0.5, sy - 0.5, out var b, out var g, out var r, out var a);
+                    var value = SampleVector(source, sx - 0.5, sy - 0.5);
                     var i = x * 4;
-                    row[i] = b;
-                    row[i + 1] = g;
-                    row[i + 2] = r;
-                    row[i + 3] = a;
+                    row[i] = (byte)value[0];
+                    row[i + 1] = (byte)value[1];
+                    row[i + 2] = (byte)value[2];
+                    row[i + 3] = (byte)value[3];
                 }
             }
         });
         return dest;
     }
 
-    private static byte Lerp(byte c00, byte c10, byte c01, byte c11, double fx, double fy)
+    public static Vector128<float> SampleVector(Raster raster, double x, double y)
     {
-        var a = c00 + (c10 - c00) * fx;
-        var b = c01 + (c11 - c01) * fx;
-        return (byte)Math.Clamp(Math.Round(a + (b - a) * fy), 0, 255);
+        x = Math.Clamp(x, 0, raster.Width - 1);
+        y = Math.Clamp(y, 0, raster.Height - 1);
+        var x0 = (int)Math.Floor(x);
+        var y0 = (int)Math.Floor(y);
+        var x1 = Math.Min(raster.Width - 1, x0 + 1);
+        var y1 = Math.Min(raster.Height - 1, y0 + 1);
+        return LerpBgra(raster.Row(y0), raster.Row(y1), x0, x1, (float)(x - x0), (float)(y - y0));
+    }
+
+    public static Vector128<float> LerpBgra(ReadOnlySpan<byte> top, ReadOnlySpan<byte> bottom, int x0, int x1, float fx, float fy)
+    {
+        var p00 = Vector128.Create((float)top[x0 * 4], top[x0 * 4 + 1], top[x0 * 4 + 2], top[x0 * 4 + 3]);
+        var p01 = Vector128.Create((float)top[x1 * 4], top[x1 * 4 + 1], top[x1 * 4 + 2], top[x1 * 4 + 3]);
+        var p10 = Vector128.Create((float)bottom[x0 * 4], bottom[x0 * 4 + 1], bottom[x0 * 4 + 2], bottom[x0 * 4 + 3]);
+        var p11 = Vector128.Create((float)bottom[x1 * 4], bottom[x1 * 4 + 1], bottom[x1 * 4 + 2], bottom[x1 * 4 + 3]);
+        var wx = Vector128.Create(fx);
+        var wy = Vector128.Create(fy);
+        var upper = p00 + (p01 - p00) * wx;
+        var lower = p10 + (p11 - p10) * wx;
+        return upper + (lower - upper) * wy + Vector128.Create(0.5f);
     }
 }

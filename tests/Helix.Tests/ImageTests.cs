@@ -61,6 +61,21 @@ public class ImageTests
     }
 
     [Fact]
+    public void Tiff_open_validates_headers_without_decoding_pages()
+    {
+        var config = HelixConfiguration.Default;
+        using var runtime = new ExecutionRuntime(2, config.MaxMemoryBytes, CancellationToken.None);
+        using var source = ImageSource.Open(
+            ImageFixtures.Tiff(pages: 3), config, new SecurityBudget(config), runtime, CancellationToken.None);
+        var tiff = Assert.IsType<TiffDocumentSource>(source);
+        Assert.Equal(3, tiff.Pages.Count);
+        Assert.Equal(0, tiff.DecodedPages);
+        using var rendered = tiff.RenderPage(1, CancellationToken.None);
+        Assert.True(rendered.Image.Width > 0);
+        Assert.Equal(1, tiff.DecodedPages);
+    }
+
+    [Fact]
     public async Task Native_svg_extracts_transformed_text_without_vision()
     {
         using var stream = new MemoryStream(ImageFixtures.Svg());

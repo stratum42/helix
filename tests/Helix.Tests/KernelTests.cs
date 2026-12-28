@@ -77,6 +77,18 @@ public class KernelTests
         vector.ToBgra(gray, b);
         Assert.Equal(a, b);
 
+        var lookup = new byte[256];
+        for (var i = 0; i < lookup.Length; i++)
+            lookup[i] = (byte)(255 - i);
+        var stretched = new byte[width];
+        var stretchedVector = new byte[width];
+        scalar.ApplyLookup(gray, stretched, lookup);
+        vector.ApplyLookup(gray, stretchedVector, lookup);
+        Assert.Equal(stretched, stretchedVector);
+        var inplace = gray.ToArray();
+        vector.ApplyLookup(inplace, inplace, lookup);
+        Assert.Equal(stretched, inplace);
+
         using var medianA = source.Sibling(width, 4, false);
         using var medianB = source.Sibling(width, 4, false);
         scalar.Median3(source, medianA, 0, 4);

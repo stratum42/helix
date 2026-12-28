@@ -13,6 +13,7 @@
     <Compile Include="Fusion.fs" />
     <Compile Include="Checkpoint.fs" />
     <Compile Include="Validation.fs" />
+    <Compile Include="Errors.fs" />
     <Compile Include="Recognition.fs" />
     <Compile Include="StructuralUnits.fs" />
     <Compile Include="TokenCount.fs" />

@@ -12,14 +12,26 @@ module Conversation =
             @"^\s*(from|to|cc|bcc|subject|date|sent|de|à|a|objet|envoyé|von|an|betreff|datum|gesendet|da|oggetto|data|inviato|asunto|fecha|enviado|van|aan|onderwerp|verzonden|od|do|temat|wysłano|från|till|ämne|fra|til|emne|lähettäjä|aihe|saatja|teema|nuo|kam|tēma|expeditor|destinatar|subiect|odosielateľ|predmet|pošiljatelj|zadeva|feladó|tárgy|ó|chuig|ábhar)\s*:\s*(.+)$",
             RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant ||| RegexOptions.Compiled)
 
-    let private fromNames =
-        set [ "from"; "de"; "von"; "da"; "van"; "od"; "från"; "fra"; "lähettäjä"; "saatja"; "nuo"; "expeditor"; "odosielateľ"; "pošiljatelj"; "feladó"; "ó" ]
+    type private HeaderRole =
+        | From = 0
+        | Subject = 1
+        | Date = 2
+        | Other = 3
 
-    let private subjectNames =
-        set [ "subject"; "objet"; "betreff"; "oggetto"; "asunto"; "onderwerp"; "temat"; "ämne"; "emne"; "aihe"; "teema"; "tēma"; "subiect"; "predmet"; "zadeva"; "tárgy"; "ábhar" ]
+    let private headerRoles =
+        dict [
+            yield! [ "from"; "de"; "von"; "da"; "van"; "od"; "från"; "fra"; "lähettäjä"; "saatja"; "nuo"; "expeditor"; "odosielateľ"; "pošiljatelj"; "feladó"; "ó" ]
+                   |> List.map (fun name -> name, HeaderRole.From)
+            yield! [ "subject"; "objet"; "betreff"; "oggetto"; "asunto"; "onderwerp"; "temat"; "ämne"; "emne"; "aihe"; "teema"; "tēma"; "subiect"; "predmet"; "zadeva"; "tárgy"; "ábhar" ]
+                   |> List.map (fun name -> name, HeaderRole.Subject)
+            yield! [ "date"; "sent"; "datum"; "fecha"; "data"; "gesendet"; "envoyé"; "inviato"; "enviado"; "verzonden"; "wysłano" ]
+                   |> List.map (fun name -> name, HeaderRole.Date)
+        ]
 
-    let private dateNames =
-        set [ "date"; "sent"; "datum"; "fecha"; "data"; "gesendet"; "envoyé"; "inviato"; "enviado"; "verzonden"; "wysłano" ]
+    let private headerRole (name: string) =
+        match headerRoles.TryGetValue name with
+        | true, role -> role
+        | _ -> HeaderRole.Other
 
     let private timePattern =
         Regex(@"^\s*(\d{1,2}:\d{2}(\s*[AP]M)?|\d{1,2}[./-]\d{1,2}([./-]\d{2,4})?)\s*$", RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant ||| RegexOptions.Compiled)
@@ -92,7 +104,7 @@ module Conversation =
         blocks
         |> Array.exists (fun block ->
             match headerMatch (textOf block) with
-            | Some (name, _) -> fromNames.Contains name
+            | Some (name, _) -> headerRole name = HeaderRole.From
             | None -> false)
 
     let private headerBlock (block: Block) =
@@ -144,16 +156,19 @@ module Conversation =
             elif isHeader text then
                 output.Add(headerBlock block)
                 match headerMatch text with
-                | Some (name, value) when fromNames.Contains name ->
-                    flush ()
-                    party <- value
-                    role <- MessageRole.Email
-                    openMessage <- true
-                    bounds <- block.Bounds
-                    provenance <- block.Provenance
-                | Some (name, value) when subjectNames.Contains name -> subject <- value
-                | Some (name, value) when dateNames.Contains name -> timestamp <- value
-                | _ -> ()
+                | Some (name, value) ->
+                    match headerRole name with
+                    | HeaderRole.From ->
+                        flush ()
+                        party <- value
+                        role <- MessageRole.Email
+                        openMessage <- true
+                        bounds <- block.Bounds
+                        provenance <- block.Provenance
+                    | HeaderRole.Subject -> subject <- value
+                    | HeaderRole.Date -> timestamp <- value
+                    | _ -> ()
+                | None -> ()
             else
                 if not openMessage then
                     openMessage <- true

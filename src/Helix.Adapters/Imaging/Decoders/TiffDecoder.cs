@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using BitMiracle.LibTiff.Classic;
 using Helix;
 using Helix.Adapters.Contracts;
@@ -33,59 +36,74 @@ internal static class TiffDecoder
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        InstallHandler();
-        using var stream = new MemoryStream(data, writable: false);
-        using var tiff = Tiff.ClientOpen("helix-tiff", "r", stream, new MemoryTiffStream())
-            ?? throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF container could not be opened.");
-
-        var pages = TiffDirectory.ReadPages(data);
-        if ((uint)pageIndex >= (uint)pages.Count)
-            throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF page index is out of range.");
-
-        var header = pages[pageIndex];
-        if (!tiff.SetDirectory((short)header.Directory))
-            throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF directory could not be selected.");
-
-        var width = header.Width;
-        var height = header.Height;
-        var rasterBuffer = new int[checked(width * height)];
         try
         {
+            InstallHandler();
+            using var stream = new MemoryStream(data, writable: false);
+            using var tiff = Tiff.ClientOpen("helix-tiff", "r", stream, new MemoryTiffStream())
+                ?? throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF container could not be opened.");
+
+            var pages = TiffDirectory.ReadPages(data);
+            if ((uint)pageIndex >= (uint)pages.Count)
+                throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF page index is out of range.");
+
+            var header = pages[pageIndex];
+            if (!tiff.SetDirectory((short)header.Directory))
+                throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF directory could not be selected.");
+
+            var width = header.Width;
+            var height = header.Height;
+            var rasterBuffer = new int[checked(width * height)];
             if (!tiff.ReadRGBAImageOriented(width, height, rasterBuffer, BitMiracle.LibTiff.Classic.Orientation.TOPLEFT, true))
                 throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF page could not be decoded.");
+
+            var raster = Raster.Create(pool, width, height, false);
+            try
+            {
+                runtime.ForRows(width, height, cancellationToken, (start, end) =>
+                {
+                    for (var y = start; y < end; y++)
+                        PackRow(rasterBuffer.AsSpan(y * width, width), raster.Row(y));
+                });
+                RasterBridge.Composite(raster, kernels, runtime, cancellationToken);
+                return Orientation.Apply(raster, header.Orientation, runtime, cancellationToken);
+            }
+            catch
+            {
+                raster.Dispose();
+                throw;
+            }
         }
-        catch (Exception ex) when (ex is OverflowException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is not HelixException and not OperationCanceledException and not OutOfMemoryException)
         {
             throw new HelixException(HelixErrorKind.ContentDisarmRejection, "TIFF page could not be decoded.", ex);
         }
+    }
 
-        var raster = Raster.Create(pool, width, height, false);
-        try
+    private static readonly Vector128<byte> PackOrder = Vector128.Create(
+        (byte)2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+
+    private static void PackRow(ReadOnlySpan<int> packed, Span<byte> row)
+    {
+        var x = 0;
+        if (Vector128.IsHardwareAccelerated)
         {
-            runtime.ForRows(width, height, cancellationToken, (start, end) =>
+            ref var packedBytes = ref Unsafe.As<int, byte>(ref MemoryMarshal.GetReference(packed));
+            for (; x <= packed.Length - 4; x += 4)
             {
-                for (var y = start; y < end; y++)
-                {
-                    var row = raster.Row(y);
-                    var src = y * width;
-                    for (var x = 0; x < width; x++)
-                    {
-                        var packed = rasterBuffer[src + x];
-                        var i = x * 4;
-                        row[i] = (byte)((packed >> 16) & 0xFF);
-                        row[i + 1] = (byte)((packed >> 8) & 0xFF);
-                        row[i + 2] = (byte)(packed & 0xFF);
-                        row[i + 3] = (byte)((packed >> 24) & 0xFF);
-                    }
-                }
-            });
-            RasterBridge.Composite(raster, kernels, runtime, cancellationToken);
-            return Orientation.Apply(raster, header.Orientation, runtime, cancellationToken);
+                var source = Vector128.LoadUnsafe(ref packedBytes, (nuint)(x * 4));
+                Vector128.Shuffle(source, PackOrder).CopyTo(row.Slice(x * 4, 16));
+            }
         }
-        catch
+
+        for (; x < packed.Length; x++)
         {
-            raster.Dispose();
-            throw;
+            var value = packed[x];
+            var i = x * 4;
+            row[i] = (byte)((value >> 16) & 0xFF);
+            row[i + 1] = (byte)((value >> 8) & 0xFF);
+            row[i + 2] = (byte)(value & 0xFF);
+            row[i + 3] = (byte)((value >> 24) & 0xFF);
         }
     }
 

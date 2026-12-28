@@ -138,25 +138,13 @@ public static class RasterCodec
                 var row = dest.Row(y);
                 var top = source.Row(y0);
                 var bottom = source.Row(y1);
-                for (var x = 0; x < width; x++)
+                var x = 0;
+                for (; x < width; x++)
                 {
                     var srcX = Math.Clamp((x + 0.5) * xRatio - 0.5, 0, source.Width - 1);
                     var x0 = (int)Math.Floor(srcX);
                     var x1 = Math.Min(source.Width - 1, x0 + 1);
-                    var fx = srcX - x0;
-                    var p00 = System.Runtime.Intrinsics.Vector128.Create(
-                        (float)top[x0 * 4], top[x0 * 4 + 1], top[x0 * 4 + 2], top[x0 * 4 + 3]);
-                    var p01 = System.Runtime.Intrinsics.Vector128.Create(
-                        (float)top[x1 * 4], top[x1 * 4 + 1], top[x1 * 4 + 2], top[x1 * 4 + 3]);
-                    var p10 = System.Runtime.Intrinsics.Vector128.Create(
-                        (float)bottom[x0 * 4], bottom[x0 * 4 + 1], bottom[x0 * 4 + 2], bottom[x0 * 4 + 3]);
-                    var p11 = System.Runtime.Intrinsics.Vector128.Create(
-                        (float)bottom[x1 * 4], bottom[x1 * 4 + 1], bottom[x1 * 4 + 2], bottom[x1 * 4 + 3]);
-                    var wx = System.Runtime.Intrinsics.Vector128.Create((float)fx);
-                    var wy = System.Runtime.Intrinsics.Vector128.Create((float)fy);
-                    var upper = p00 + (p01 - p00) * wx;
-                    var lower = p10 + (p11 - p10) * wx;
-                    var value = upper + (lower - upper) * wy + System.Runtime.Intrinsics.Vector128.Create(0.5f);
+                    var value = PixelMath.LerpBgra(top, bottom, x0, x1, (float)(srcX - x0), (float)fy);
                     row[x * 4] = (byte)value[0];
                     row[x * 4 + 1] = (byte)value[1];
                     row[x * 4 + 2] = (byte)value[2];

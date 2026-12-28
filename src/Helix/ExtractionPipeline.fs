@@ -18,7 +18,6 @@ open Helix.Adapters.Vision
 module Pipeline =
 
     type private Services(config: HelixConfiguration, inference: InferenceRuntime, store: RecordStore, cancellationToken: CancellationToken) =
-        let gate = obj ()
         let ocr = lazy (OcrEngineFactory.Create config)
         let lexicon = lazy (LexiconFactory.Create config)
         let session = lazy (inference.CreateSession(config, store, cancellationToken))
@@ -38,12 +37,12 @@ module Pipeline =
                 (if Geometry.isNull config.SecondaryVision then None
                  else Some(session.Value.CreateVisionClient(config.SecondaryVision, "secondary", config.CustomSystemPrompt)))
 
-        member _.Ocr = lock gate (fun () -> ocr.Value)
-        member _.Lexicon = lock gate (fun () -> lexicon.Value)
-        member _.Primary = lock gate (fun () -> primary.Value)
-        member _.Secondary = lock gate (fun () -> secondary.Value)
-        member _.Embeddings = lock gate (fun () -> embeddings.Value)
-        member _.Session = lock gate (fun () -> session.Value)
+        member _.Ocr = ocr.Value
+        member _.Lexicon = lexicon.Value
+        member _.Primary = primary.Value
+        member _.Secondary = secondary.Value
+        member _.Embeddings = embeddings.Value
+        member _.Session = session.Value
         member _.CallbackFailures =
             if session.IsValueCreated then session.Value.CallbackFailures else 0
 
@@ -68,9 +67,32 @@ module Pipeline =
 
     let private immutable (values: 'T[]) = ImmutableArray.Create<'T>(values)
 
+    type private KindPolicy =
+        { KeepSourceOrder: bool
+          SegmentConversation: bool
+          IncludeImagesByDefault: bool
+          Scale: HelixConfiguration -> float }
+
+    let private unitScale (_: HelixConfiguration) = 1.0
+
+    let private kindPolicies =
+        [| { KeepSourceOrder = true; SegmentConversation = false; IncludeImagesByDefault = false; Scale = unitScale }
+           { KeepSourceOrder = false; SegmentConversation = false; IncludeImagesByDefault = false; Scale = fun config -> float config.RasterizationDpi / 72.0 }
+           { KeepSourceOrder = false; SegmentConversation = true; IncludeImagesByDefault = true; Scale = unitScale }
+           { KeepSourceOrder = false; SegmentConversation = true; IncludeImagesByDefault = true; Scale = unitScale }
+           { KeepSourceOrder = false; SegmentConversation = true; IncludeImagesByDefault = true; Scale = unitScale }
+           { KeepSourceOrder = false; SegmentConversation = false; IncludeImagesByDefault = true; Scale = fun config -> float config.RasterizationDpi / 96.0 }
+           { KeepSourceOrder = false; SegmentConversation = true; IncludeImagesByDefault = true; Scale = unitScale }
+           { KeepSourceOrder = true; SegmentConversation = false; IncludeImagesByDefault = false; Scale = unitScale } |]
+
+    let private policy (kind: DocumentKind) =
+        let index = int kind
+        if index >= 0 && index < kindPolicies.Length then kindPolicies[index]
+        else kindPolicies[int DocumentKind.Jpeg]
+
     let private includeImages (config: HelixConfiguration) (kind: DocumentKind) =
         if config.IncludeFigureImages.HasValue then config.IncludeFigureImages.Value
-        else kind <> DocumentKind.Docx && kind <> DocumentKind.Pdf && kind <> DocumentKind.Email
+        else (policy kind).IncludeImagesByDefault
 
     let private moveToken (t: Transform) (token: RecognizedToken) =
         RecognizedToken(token.Text, t.Map token.Bounds, token.Confidence, token.Engine, token.ModelVersion)
@@ -114,28 +136,35 @@ module Pipeline =
         : Task<OcrHypothesis[]> =
         task {
             let scripts = Recognition.scripts config services.Lexicon
-            let jobs =
-                [| for engine in services.Ocr do
-                    if engine.Name = "tesseract" then
-                        yield engine, (if scripts.Length = 0 then OcrScript.Latin else scripts[0])
-                    else
-                        for script in scripts do
-                            yield engine, script |]
+            let tesseractJobs (engine: IOcrEngine) (scripts: OcrScript[]) =
+                [| engine, (if scripts.Length = 0 then OcrScript.Latin else scripts[0]) |]
+            let scriptJobs (engine: IOcrEngine) (scripts: OcrScript[]) =
+                [| for script in scripts -> engine, script |]
+            let engineJobs =
+                dict [ "tesseract", tesseractJobs ]
+            let jobsFor (engine: IOcrEngine) =
+                match engineJobs.TryGetValue engine.Name with
+                | true, build -> build engine scripts
+                | _ -> scriptJobs engine scripts
+            let jobs = services.Ocr |> Seq.collect jobsFor |> Seq.toArray
             return!
                 ExecutionRuntime.MapAsync(
                     jobs,
-                    max 1 jobs.Length,
+                    max 1 (min jobs.Length runtime.Parallelism),
                     fun (engine, script) _ ->
-                        runtime.CpuAsync(
+                        runtime.CpuTaskAsync(
                             "ocr",
                             page,
                             fun ct ->
-                                let result = engine.Recognize(image, script, profile, ct)
-                                OcrHypothesis(
-                                    result.Engine,
-                                    variant,
-                                    result.Tokens,
-                                    immutable (Array.append steps (array result.Preprocessing) |> Array.distinct))))
+                                task {
+                                    let! result = engine.Recognize(image, script, profile, ct)
+                                    return
+                                        OcrHypothesis(
+                                            result.Engine,
+                                            variant,
+                                            result.Tokens,
+                                            immutable (Array.append steps (array result.Preprocessing) |> Array.distinct))
+                                }))
         }
 
     let private setHandwriting (config: HelixConfiguration) (block: Block) =
@@ -169,7 +198,7 @@ module Pipeline =
                         if Geometry.isNull block.TextContent then [||] else block.TextContent.Lines)
                     |> Array.choose (fun line ->
                         ct.ThrowIfCancellationRequested()
-                        let visual = VisualAnalysis.HandwritingScore(image, line.Bounds)
+                        let visual = VisualAnalysis.HandwritingScore(image, line.Bounds, runtime.Kernels)
                         let words =
                             line.Text.Split([| ' ' |], StringSplitOptions.RemoveEmptyEntries)
                             |> Array.map (fun w -> w.Trim([| '.'; ','; ';'; ':'; '!'; '?'; '"'; '\'' |]))
@@ -717,11 +746,7 @@ module Pipeline =
         result.ToArray()
 
     let private estimateMemory (config: HelixConfiguration) (kind: DocumentKind) (descriptor: PageDescriptor) =
-        let scale =
-            match kind with
-            | DocumentKind.Pdf -> float config.RasterizationDpi / 72.0
-            | DocumentKind.Svg -> float config.RasterizationDpi / 96.0
-            | _ -> 1.0
+        let scale = (policy kind).Scale config
         let pixels = max 1.0 (descriptor.Width * descriptor.Height * scale * scale)
         let bounded = min pixels (float config.MaxPagePixels)
         int64 (bounded * 4.0 * 5.0) + 1024L * 1024L
@@ -860,18 +885,15 @@ module Pipeline =
                     add "assemble" (fun work ->
                         task {
                             let descriptor = work.Source.Descriptor
+                            let rules = policy document.Kind
                             let ordered =
-                                if document.Kind = DocumentKind.Docx || document.Kind = DocumentKind.Email then work.Blocks
+                                if rules.KeepSourceOrder then work.Blocks
                                 else ReadingOrder.order (fun (b: Block) -> b.Bounds) work.Blocks
                             let bounded =
                                 ordered
                                 |> Array.map (Geometry.mapBlock (Geometry.clamp descriptor.Width descriptor.Height))
                             let segmented =
-                                if document.Kind = DocumentKind.Jpeg
-                                   || document.Kind = DocumentKind.Png
-                                   || document.Kind = DocumentKind.Tiff
-                                   || document.Kind = DocumentKind.Images then
-                                    Conversation.segment bounded descriptor.Width
+                                if rules.SegmentConversation then Conversation.segment bounded descriptor.Width
                                 else bounded
                             let page =
                                 { Number = descriptor.Number
@@ -940,11 +962,20 @@ module Pipeline =
                                     if not (isNull pageTrigrams) then loadedTrigrams.AddRange pageTrigrams
                                 return loadedUnits.ToArray(), loadedLexemes.ToArray(), loadedTrigrams.ToArray()
                             else
+                                let! pageUnits =
+                                    ExecutionRuntime.MapAsync(
+                                        pages,
+                                        runtime.Parallelism,
+                                        fun page _ ->
+                                            runtime.CpuAsync(
+                                                "units",
+                                                page.Number,
+                                                fun _ -> StructuralUnits.buildWith (TokenCount.resolve config) contextTokens page))
                                 let! built =
                                     runtime.CpuAsync(
                                         "units",
                                         0,
-                                        fun _ -> StructuralUnits.buildDocumentWith (TokenCount.resolve config) contextTokens pages)
+                                        fun _ -> StructuralUnits.finishDocument (TokenCount.resolve config) contextTokens pages pageUnits)
                                 let! lexemePages =
                                     ExecutionRuntime.MapAsync(
                                         pages,
@@ -1006,19 +1037,27 @@ module Pipeline =
                                                 Dimensions = dimensions
                                                 Model = model })
                         }
+                    let grouped (items: 'T[]) (pageOf: 'T -> int) =
+                        items
+                        |> Array.groupBy pageOf
+                        |> dict
+                    let pageItems (table: IDictionary<int, 'T[]>) number =
+                        match table.TryGetValue number with
+                        | true, values -> values
+                        | _ -> [||]
                     if not indexed then
+                        let unitsByPage = grouped embedded (fun unit -> unit.PageNumber)
+                        let lexemesByPage = grouped lexemes (fun lexeme -> lexeme.PageNumber)
+                        let trigramsByPage = grouped trigrams (fun trigram -> trigram.PageNumber)
                         for page in pages do
-                            let pageUnits = embedded |> Array.filter (fun unit -> unit.PageNumber = page.Number)
-                            let pageLexemes = lexemes |> Array.filter (fun lexeme -> lexeme.PageNumber = page.Number)
-                            let pageTrigrams = trigrams |> Array.filter (fun trigram -> trigram.PageNumber = page.Number)
-                            do! records.PutAsync(StoreKeys.Units page.Number, pageUnits, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
-                            do! records.PutAsync(StoreKeys.Lexemes page.Number, pageLexemes, StoreJson.Default.LexemeArray, runtime.Token)
-                            do! records.PutAsync(StoreKeys.Trigrams page.Number, pageTrigrams, StoreJson.Default.TrigramArray, runtime.Token)
+                            do! records.PutAsync(StoreKeys.Units page.Number, pageItems unitsByPage page.Number, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
+                            do! records.PutAsync(StoreKeys.Lexemes page.Number, pageItems lexemesByPage page.Number, StoreJson.Default.LexemeArray, runtime.Token)
+                            do! records.PutAsync(StoreKeys.Trigrams page.Number, pageItems trigramsByPage page.Number, StoreJson.Default.TrigramArray, runtime.Token)
                         do! records.PutAsync(StoreKeys.Stage(0, "indexed"), "committed", StoreJson.Default.String, runtime.Token)
                     elif embedded <> units then
+                        let unitsByPage = grouped embedded (fun unit -> unit.PageNumber)
                         for page in pages do
-                            let pageUnits = embedded |> Array.filter (fun unit -> unit.PageNumber = page.Number)
-                            do! records.PutAsync(StoreKeys.Units page.Number, pageUnits, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
+                            do! records.PutAsync(StoreKeys.Units page.Number, pageItems unitsByPage page.Number, StoreJson.Default.EmbeddingUnitArray, runtime.Token)
                     context.Format <- document.Format
                     context.PageCount <- pages.Length
                     do! records.FlushAsync(runtime.Token)
@@ -1055,17 +1094,7 @@ module Pipeline =
                         match runtime.Failure with
                         | null -> ex
                         | failure -> failure
-                    let kind, message =
-                        match actual with
-                        | :? HelixException as error -> error.Kind, error.Message
-                        | :? OperationCanceledException -> HelixErrorKind.Canceled, "The extraction was canceled."
-                        | :? System.Xml.XmlException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
-                        | :? InvalidOperationException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
-                        | :? IndexOutOfRangeException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
-                        | :? FormatException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
-                        | :? System.IO.IOException as error -> HelixErrorKind.StorageFailure, error.Message
-                        | :? System.UnauthorizedAccessException as error -> HelixErrorKind.StorageFailure, error.Message
-                        | error -> HelixErrorKind.InternalFailure, error.Message
+                    let kind, message = Errors.classifyOrInternal actual
                     outcome <-
                         { Document = Unchecked.defaultof<HelixDocument>
                           Error = { Kind = kind; Message = message; Checkpoint = [||]; RecoveryId = "" } }

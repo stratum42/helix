@@ -29,16 +29,12 @@ module private ExtractorSupport =
         task {
             try
                 return! action ()
-            with
-            | :? HelixException as ex -> return failure ex.Kind ex.Message
-            | :? OperationCanceledException -> return failure HelixErrorKind.Canceled "The extraction was canceled."
-            | :? ArgumentException as ex -> return failure HelixErrorKind.InvalidConfiguration ex.Message
-            | :? IOException as ex -> return failure HelixErrorKind.StorageFailure ex.Message
-            | :? UnauthorizedAccessException as ex -> return failure HelixErrorKind.StorageFailure ex.Message
-            | :? System.Xml.XmlException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
-            | :? InvalidOperationException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
-            | :? IndexOutOfRangeException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
-            | :? FormatException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
+            with ex ->
+                match Errors.classify ex with
+                | Some (kind, message) -> return failure kind message
+                | None ->
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
+                    return Unchecked.defaultof<_>
         }
 
     let stream (inference: InferenceRuntime) (input: Stream) config checkpoint (ct: CancellationToken) =
@@ -99,34 +95,26 @@ module private ExtractorSupport =
                           Error = Unchecked.defaultof<HelixError> }
                 else
                     return storedFailure result.Error
-            with
-            | :? HelixException as ex ->
-                return storedFailure { Kind = ex.Kind; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
-            | :? OperationCanceledException ->
-                return storedFailure { Kind = HelixErrorKind.Canceled; Message = "The extraction was canceled."; Checkpoint = [||]; RecoveryId = "" }
-            | :? ArgumentException as ex ->
-                return storedFailure { Kind = HelixErrorKind.InvalidConfiguration; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
-            | :? IOException as ex ->
-                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
-            | :? UnauthorizedAccessException as ex ->
-                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            with ex ->
+                match Errors.classify ex with
+                | Some (kind, message) ->
+                    return storedFailure { Kind = kind; Message = message; Checkpoint = [||]; RecoveryId = "" }
+                | None ->
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
+                    return Unchecked.defaultof<_>
         }
 
     let storedGuard (action: unit -> Task<HelixStoredResult>) : Task<HelixStoredResult> =
         task {
             try
                 return! action ()
-            with
-            | :? HelixException as ex ->
-                return storedFailure { Kind = ex.Kind; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
-            | :? OperationCanceledException ->
-                return storedFailure { Kind = HelixErrorKind.Canceled; Message = "The extraction was canceled."; Checkpoint = [||]; RecoveryId = "" }
-            | :? ArgumentException as ex ->
-                return storedFailure { Kind = HelixErrorKind.InvalidConfiguration; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
-            | :? IOException as ex ->
-                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
-            | :? UnauthorizedAccessException as ex ->
-                return storedFailure { Kind = HelixErrorKind.StorageFailure; Message = ex.Message; Checkpoint = [||]; RecoveryId = "" }
+            with ex ->
+                match Errors.classify ex with
+                | Some (kind, message) ->
+                    return storedFailure { Kind = kind; Message = message; Checkpoint = [||]; RecoveryId = "" }
+                | None ->
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
+                    return Unchecked.defaultof<_>
         }
 
     let storedStream (inference: InferenceRuntime) (input: Stream) config (ct: CancellationToken) =
