@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Helix.Tests/Helix.Tests.csproj" />
+    <Project Path="tests/Helix.Adapters.Tests/Helix.Adapters.Tests.csproj" />
   </Folder>
 </Solution>
