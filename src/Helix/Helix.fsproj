@@ -12,6 +12,9 @@
     <Compile Include="Checkpoint.fs" />
     <Compile Include="Validation.fs" />
     <Compile Include="Recognition.fs" />
+    <Compile Include="StructuralUnits.fs" />
+    <Compile Include="Lexer.fs" />
+    <Compile Include="Trigrams.fs" />
     <Compile Include="ExtractionPipeline.fs" />
     <Compile Include="HelixExtractor.fs" />
   </ItemGroup>
