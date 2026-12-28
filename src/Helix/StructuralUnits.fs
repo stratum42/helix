@@ -420,28 +420,34 @@ module StructuralUnits =
         [| for i in 0 .. starts.Length - 2 do
             yield { Start = start + starts[i]; Finish = start + starts[i + 1]; Protected = false } |]
 
-    let private fits (text: string) (start: int) (finish: int) (budget: int) =
-        estimateTokens (text.Substring(start, max 0 (finish - start))) <= budget
+    let private countOf (counter: Func<string, int>) (text: string) =
+        if isNull counter then estimateTokens text
+        else
+            let count = counter.Invoke text
+            if count < 0 then estimateTokens text else count
 
-    let rec private expand (text: string) (start: int) (finish: int) (budget: int) (stage: int) : Atom[] =
+    let private fits (counter: Func<string, int>) (text: string) (start: int) (finish: int) (budget: int) =
+        countOf counter (text.Substring(start, max 0 (finish - start))) <= budget
+
+    let rec private expand (counter: Func<string, int>) (text: string) (start: int) (finish: int) (budget: int) (stage: int) : Atom[] =
         if finish <= start then [||]
-        elif fits text start finish budget then [| { Start = start; Finish = finish; Protected = false } |]
+        elif fits counter text start finish budget then [| { Start = start; Finish = finish; Protected = false } |]
         elif stage = 0 then
             splitLines (text.Substring(start, finish - start))
-            |> Array.collect (fun struct (a, b) -> expand text (start + a) (start + b) budget 1)
+            |> Array.collect (fun struct (a, b) -> expand counter text (start + a) (start + b) budget 1)
         elif stage = 1 then
             splitSentences text start finish
-            |> Array.collect (fun struct (a, b) -> expand text a b budget 2)
+            |> Array.collect (fun struct (a, b) -> expand counter text a b budget 2)
         elif stage = 2 then
             let atoms = lexemeAtoms text start finish
             atoms
             |> Array.collect (fun atom ->
-                if fits text atom.Start atom.Finish budget then [| atom |]
-                else expand text atom.Start atom.Finish budget 3)
+                if fits counter text atom.Start atom.Finish budget then [| atom |]
+                else expand counter text atom.Start atom.Finish budget 3)
         else
             graphemeAtoms text start finish
 
-    let private pack (text: string) (atoms: Atom[]) (budget: int) =
+    let private pack (counter: Func<string, int>) (text: string) (atoms: Atom[]) (budget: int) =
         if atoms.Length = 0 then [||]
         else
             let parts = ResizeArray<struct (int * int)>()
@@ -449,7 +455,7 @@ module StructuralUnits =
             let mutable finish = atoms[0].Finish
             for i in 1 .. atoms.Length - 1 do
                 let next = atoms[i]
-                if fits text start next.Finish budget then
+                if fits counter text start next.Finish budget then
                     finish <- next.Finish
                 else
                     parts.Add(struct (start, finish))
@@ -458,13 +464,13 @@ module StructuralUnits =
             parts.Add(struct (start, finish))
             parts.ToArray()
 
-    let private splitText (text: string) (budget: int) =
+    let private splitText (counter: Func<string, int>) (text: string) (budget: int) =
         let value = textOf text
         if value.Length = 0 then [||]
-        elif estimateTokens value <= budget then [| struct (0, value.Length) |]
+        elif countOf counter value <= budget then [| struct (0, value.Length) |]
         else
-            let atoms = expand value 0 value.Length budget 0
-            pack value atoms budget
+            let atoms = expand counter value 0 value.Length budget 0
+            pack counter value atoms budget
 
     let private emit
         (pageNumber: int)
@@ -475,11 +481,12 @@ module StructuralUnits =
         (language: string)
         (source: string)
         (budget: int)
+        (counter: Func<string, int>)
         (output: ResizeArray<EmbeddingUnit>)
         =
         let text = textOf source
         if not (String.IsNullOrWhiteSpace text) then
-            let ranges = splitText text budget
+            let ranges = splitText counter text budget
             let count = ranges.Length
             for i in 0 .. count - 1 do
                 let struct (start, finish) = ranges[i]
@@ -500,7 +507,7 @@ module StructuralUnits =
                           Start = actualStart
                           Length = slice.Length
                           Text = slice
-                          TokenEstimate = estimateTokens slice
+                          TokenEstimate = countOf counter slice
                           Vector = [||]
                           Dimensions = 0
                           Model = "" }
@@ -508,6 +515,7 @@ module StructuralUnits =
     type private Context =
         { PageNumber: int
           Budget: int
+          Count: Func<string, int>
           Output: ResizeArray<EmbeddingUnit> }
 
     let rec private visit (ctx: Context) (block: Block) (depth: int) =
@@ -520,7 +528,7 @@ module StructuralUnits =
         childrenOf block |> Array.iter (fun child -> visit ctx child (depth + 1))
 
     and private emitText (ctx: Context) (block: Block) (depth: int) =
-        emit ctx.PageNumber (idOf block ctx.PageNumber) block.ParentId block.ReadingOrder block.Type (languageOf block) (lineText block) ctx.Budget ctx.Output
+        emit ctx.PageNumber (idOf block ctx.PageNumber) block.ParentId block.ReadingOrder block.Type (languageOf block) (lineText block) ctx.Budget ctx.Count ctx.Output
         visitChildren ctx block depth
 
     and private emitList (ctx: Context) (block: Block) (depth: int) =
@@ -546,11 +554,11 @@ module StructuralUnits =
                             if labels.Length = 0 then own
                             else joinParts [| yield! labels; own |]
                         let text =
-                            if estimateTokens withHeaders <= ctx.Budget then withHeaders
+                            if countOf ctx.Count withHeaders <= ctx.Budget then withHeaders
                             else own
-                        emit ctx.PageNumber (cellId tableId cell) tableId block.ReadingOrder ElementType.Table language text ctx.Budget ctx.Output
+                        emit ctx.PageNumber (cellId tableId cell) tableId block.ReadingOrder ElementType.Table language text ctx.Budget ctx.Count ctx.Output
                     elif own.Length > 0 && structured then
-                        emit ctx.PageNumber (cellId tableId cell) tableId block.ReadingOrder ElementType.Table language own ctx.Budget ctx.Output
+                        emit ctx.PageNumber (cellId tableId cell) tableId block.ReadingOrder ElementType.Table language own ctx.Budget ctx.Count ctx.Output
                     arrayOrEmpty cell.Content |> Array.iter (fun child -> visit ctx child (depth + 1))
             arrayOrEmpty block.Children |> Array.iter (fun child -> visit ctx child (depth + 1))
 
@@ -568,42 +576,42 @@ module StructuralUnits =
                     let fieldId =
                         if not (String.IsNullOrWhiteSpace field.Id) then field.Id
                         else sprintf "%s-f%d" formId (i + 1)
-                    emit ctx.PageNumber fieldId formId block.ReadingOrder ElementType.FormField language (fieldText field) ctx.Budget ctx.Output)
+                    emit ctx.PageNumber fieldId formId block.ReadingOrder ElementType.FormField language (fieldText field) ctx.Budget ctx.Count ctx.Output)
             visitChildren ctx block depth
 
     and private emitPicture (ctx: Context) (block: Block) (depth: int) =
-        emit ctx.PageNumber (idOf block ctx.PageNumber) block.ParentId block.ReadingOrder ElementType.Picture (languageOf block) (pictureText block) ctx.Budget ctx.Output
+        emit ctx.PageNumber (idOf block ctx.PageNumber) block.ParentId block.ReadingOrder ElementType.Picture (languageOf block) (pictureText block) ctx.Budget ctx.Count ctx.Output
         visitChildren ctx block depth
 
     and private emitChart (ctx: Context) (block: Block) (depth: int) =
         let chartId = idOf block ctx.PageNumber
         let language = languageOf block
-        emit ctx.PageNumber chartId block.ParentId block.ReadingOrder ElementType.Chart language (chartOverview block) ctx.Budget ctx.Output
+        emit ctx.PageNumber chartId block.ParentId block.ReadingOrder ElementType.Chart language (chartOverview block) ctx.Budget ctx.Count ctx.Output
         if not (Geometry.isNull block.Chart) && not (isNull block.Chart.Series) then
             block.Chart.Series
             |> Array.iteri (fun i series ->
                 if not (Geometry.isNull series) then
-                    emit ctx.PageNumber (sprintf "%s-s%d" chartId (i + 1)) chartId block.ReadingOrder ElementType.Chart language (seriesText block.Chart series) ctx.Budget ctx.Output)
+                    emit ctx.PageNumber (sprintf "%s-s%d" chartId (i + 1)) chartId block.ReadingOrder ElementType.Chart language (seriesText block.Chart series) ctx.Budget ctx.Count ctx.Output)
         visitChildren ctx block depth
 
     and private emitDiagram (ctx: Context) (block: Block) (depth: int) =
         let diagramId = idOf block ctx.PageNumber
         let language = languageOf block
         if Geometry.isNull block.Diagram then
-            emit ctx.PageNumber diagramId block.ParentId block.ReadingOrder ElementType.Diagram language (joinParts [| lineText block; textOf block.Interpretation |]) ctx.Budget ctx.Output
+            emit ctx.PageNumber diagramId block.ParentId block.ReadingOrder ElementType.Diagram language (joinParts [| lineText block; textOf block.Interpretation |]) ctx.Budget ctx.Count ctx.Output
         else
             arrayOrEmpty block.Diagram.Nodes
             |> Array.iteri (fun i node ->
                 if not (Geometry.isNull node) then
                     let nodeId = if String.IsNullOrWhiteSpace node.Id then sprintf "%s-n%d" diagramId (i + 1) else node.Id
-                    emit ctx.PageNumber nodeId diagramId block.ReadingOrder ElementType.Diagram language (nodeText node) ctx.Budget ctx.Output)
+                    emit ctx.PageNumber nodeId diagramId block.ReadingOrder ElementType.Diagram language (nodeText node) ctx.Budget ctx.Count ctx.Output)
             arrayOrEmpty block.Diagram.Edges
             |> Array.iteri (fun i edge ->
                 if not (Geometry.isNull edge) then
-                    emit ctx.PageNumber (sprintf "%s-e%d" diagramId (i + 1)) diagramId block.ReadingOrder ElementType.Diagram language (edgeText edge) ctx.Budget ctx.Output)
+                    emit ctx.PageNumber (sprintf "%s-e%d" diagramId (i + 1)) diagramId block.ReadingOrder ElementType.Diagram language (edgeText edge) ctx.Budget ctx.Count ctx.Output)
             let interpretation = textOf block.Interpretation
             if interpretation.Length > 0 then
-                emit ctx.PageNumber diagramId block.ParentId block.ReadingOrder ElementType.Diagram language interpretation ctx.Budget ctx.Output
+                emit ctx.PageNumber diagramId block.ParentId block.ReadingOrder ElementType.Diagram language interpretation ctx.Budget ctx.Count ctx.Output
         visitChildren ctx block depth
 
     and private builders : (Context -> Block -> int -> unit)[] =
@@ -691,7 +699,7 @@ module StructuralUnits =
                     if not (Geometry.isNull block) then
                         yield { PageNumber = page.Number; Block = block } |]
 
-    let private emitSections (maxContextTokens: int) (pages: Page[]) (output: ResizeArray<EmbeddingUnit>) =
+    let private emitSections (counter: Func<string, int>) (maxContextTokens: int) (pages: Page[]) (output: ResizeArray<EmbeddingUnit>) =
         let placed = topLevel pages
         let mutable index = 0
         while index < placed.Length do
@@ -720,6 +728,7 @@ module StructuralUnits =
                         (languageOf head.Block)
                         text
                         (contextOf maxContextTokens)
+                        counter
                         output
                     for i in before .. output.Count - 1 do
                         let unit = output[i]
@@ -731,22 +740,26 @@ module StructuralUnits =
     /// Builds one embedding unit per structural element on a page.
     /// A unit is split only when that element exceeds the embedding context limit,
     /// and then only on line, sentence, or lexeme boundaries.
-    let build (maxContextTokens: int) (page: Page) : EmbeddingUnit[] =
+    let buildWith (counter: Func<string, int>) (maxContextTokens: int) (page: Page) : EmbeddingUnit[] =
         if Geometry.isNull page || isNull page.Blocks then [||]
         else
             let output = ResizeArray<EmbeddingUnit>()
             let ctx =
                 { PageNumber = page.Number
                   Budget = contextOf maxContextTokens
+                  Count = counter
                   Output = output }
             for block in page.Blocks do
                 visit ctx block 0
             output.ToArray()
 
+    let build (maxContextTokens: int) (page: Page) : EmbeddingUnit[] =
+        buildWith null maxContextTokens page
+
     /// Builds element units for every page, then one unit for each heading or legal subsection.
     /// A subsection includes its heading and the following content up to the next heading of the same or higher rank,
     /// including content that continues on a later page.
-    let buildDocument (maxContextTokens: int) (pages: Page[]) : EmbeddingUnit[] =
+    let buildDocumentWith (counter: Func<string, int>) (maxContextTokens: int) (pages: Page[]) : EmbeddingUnit[] =
         if isNull pages || pages.Length = 0 then [||]
         else
             let output = ResizeArray<EmbeddingUnit>()
@@ -755,8 +768,12 @@ module StructuralUnits =
                     let ctx =
                         { PageNumber = page.Number
                           Budget = contextOf maxContextTokens
+                          Count = counter
                           Output = output }
                     for block in page.Blocks do
                         visit ctx block 0
-            emitSections maxContextTokens pages output
+            emitSections counter maxContextTokens pages output
             output.ToArray()
+
+    let buildDocument (maxContextTokens: int) (pages: Page[]) : EmbeddingUnit[] =
+        buildDocumentWith null maxContextTokens pages

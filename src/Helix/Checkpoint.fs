@@ -48,11 +48,12 @@ module Checkpoint =
                   (sprintf "%A" config.Limits)
                   (if Geometry.isNull config.Embeddings then ""
                    else
-                       sprintf "%s|%s|%d|%d"
+                       sprintf "%s|%s|%d|%d|%s"
                            config.Embeddings.BaseUrl
                            config.Embeddings.Model
                            config.Embeddings.Dimensions
-                           config.Embeddings.MaxContextTokens)
+                           config.Embeddings.MaxContextTokens
+                           (if isNull config.Embeddings.TokenizerPath then "" else config.Embeddings.TokenizerPath))
                   (string config.GenerateLexemes)
                   (string config.GenerateTrigrams) ]
         hash.AppendData(Text.Encoding.UTF8.GetBytes settings)

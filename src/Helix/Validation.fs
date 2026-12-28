@@ -82,6 +82,10 @@ module Validation =
         require (value.MaxContextTokens >= 1 && value.MaxContextTokens <= 128000) "Embedding context limit must be between 1 and 128000."
         require (value.BatchSize >= 1 && value.BatchSize <= 256) "Embedding batch size must be between 1 and 256."
         require (value.Timeout > TimeSpan.Zero) "Embedding timeout must be positive."
+        if not (String.IsNullOrWhiteSpace value.TokenizerPath) then
+            require (IO.File.Exists value.TokenizerPath) "Tokenizer file was not found."
+            let length = IO.FileInfo(value.TokenizerPath).Length
+            require (length > 0L && length <= int64 Helix.Adapters.Language.TokenizerFile.MaxBytes) "Tokenizer file must be between 1 byte and 32 MiB."
 
     let private embeddings (value: EmbeddingEndpoint) =
         if Geometry.isNull value then value

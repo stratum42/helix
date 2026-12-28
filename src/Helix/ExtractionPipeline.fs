@@ -909,7 +909,7 @@ module Pipeline =
                                     runtime.CpuAsync(
                                         "units",
                                         0,
-                                        fun _ -> StructuralUnits.buildDocument contextTokens pages)
+                                        fun _ -> StructuralUnits.buildDocumentWith (TokenCount.resolve config) contextTokens pages)
                                 let! lexemePages =
                                     ExecutionRuntime.MapAsync(
                                         pages,

@@ -103,7 +103,9 @@ type EmbeddingEndpoint =
       Dimensions: int
       MaxContextTokens: int
       BatchSize: int
-      Timeout: TimeSpan }
+      Timeout: TimeSpan
+      TokenizerPath: string
+      TokenCounter: Func<string, int> }
 
     static member Default =
         { BaseUrl = ""
@@ -113,7 +115,9 @@ type EmbeddingEndpoint =
           Dimensions = 2048
           MaxContextTokens = 128000
           BatchSize = 16
-          Timeout = TimeSpan.FromSeconds 60.0 }
+          Timeout = TimeSpan.FromSeconds 60.0
+          TokenizerPath = ""
+          TokenCounter = Unchecked.defaultof<Func<string, int>> }
 
 [<CLIMutable>]
 type StorageSettings =
@@ -423,6 +427,12 @@ module internal ConfigurationBinder =
                 requireEnvironmentName name endpoint.ApiKeyEnvironmentVariable
             { endpoint with Image = validateImage name endpoint.Image }
 
+    let private validateTokenizer (endpoint: EmbeddingEndpoint) =
+        if not (isBlank endpoint.TokenizerPath) then
+            require (IO.File.Exists endpoint.TokenizerPath) "Tokenizer file was not found."
+            let length = IO.FileInfo(endpoint.TokenizerPath).Length
+            require (length > 0L && length <= 32L * 1024L * 1024L) "Tokenizer file must be between 1 byte and 32 MiB."
+
     let private embeddingConfigured (endpoint: EmbeddingEndpoint) =
         not (isNull endpoint) && not (isBlank endpoint.BaseUrl)
 
@@ -434,6 +444,7 @@ module internal ConfigurationBinder =
                 require (endpoint.MaxContextTokens >= 1 && endpoint.MaxContextTokens <= 128000) "Embedding context limit must be between 1 and 128000."
                 require (endpoint.BatchSize >= 1 && endpoint.BatchSize <= 256) "Embedding batch size must be between 1 and 256."
                 require (endpoint.Timeout > TimeSpan.Zero) "Embedding timeout must be positive."
+                validateTokenizer endpoint
                 endpoint
         else
             requireHttpUrl "Embedding" endpoint.BaseUrl
@@ -442,6 +453,7 @@ module internal ConfigurationBinder =
             require (endpoint.MaxContextTokens >= 1 && endpoint.MaxContextTokens <= 128000) "Embedding context limit must be between 1 and 128000."
             require (endpoint.BatchSize >= 1 && endpoint.BatchSize <= 256) "Embedding batch size must be between 1 and 256."
             require (endpoint.Timeout > TimeSpan.Zero) "Embedding timeout must be positive."
+            validateTokenizer endpoint
             if not (isBlank endpoint.ApiKeyEnvironmentVariable) then
                 requireEnvironmentName "Embedding" endpoint.ApiKeyEnvironmentVariable
             endpoint
@@ -562,7 +574,8 @@ module internal ConfigurationBinder =
                       "dimensions", fun v -> endpoint <- { endpoint with Dimensions = ConfigurationJson.readInt32 "embeddings.dimensions" v }
                       "maxContextTokens", fun v -> endpoint <- { endpoint with MaxContextTokens = ConfigurationJson.readInt32 "embeddings.maxContextTokens" v }
                       "batchSize", fun v -> endpoint <- { endpoint with BatchSize = ConfigurationJson.readInt32 "embeddings.batchSize" v }
-                      "timeout", fun v -> endpoint <- { endpoint with Timeout = ConfigurationJson.readTimeSpan "embeddings.timeout" v } ]
+                      "timeout", fun v -> endpoint <- { endpoint with Timeout = ConfigurationJson.readTimeSpan "embeddings.timeout" v }
+                      "tokenizerPath", fun v -> endpoint <- { endpoint with TokenizerPath = ConfigurationJson.readOptionalString "embeddings.tokenizerPath" v } ]
                 |> fun d -> d.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase)
             ConfigurationJson.applyObject "embeddings" element fields
             endpoint
