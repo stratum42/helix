@@ -5,6 +5,7 @@ open System.IO
 open System.Threading
 open System.Threading.Tasks
 open Helix.Adapters.Contracts
+open Helix.Adapters.Inference
 open Helix.Processing
 
 module private ExtractorSupport =
@@ -28,7 +29,7 @@ module private ExtractorSupport =
             | :? FormatException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
         }
 
-    let stream (input: Stream) config checkpoint (ct: CancellationToken) =
+    let stream (inference: InferenceRuntime) (input: Stream) config checkpoint (ct: CancellationToken) =
         guard (fun () ->
             task {
                 if isNull input then
@@ -36,19 +37,19 @@ module private ExtractorSupport =
                 let cfg = Validation.snapshot config
                 let budget = SecurityBudget(cfg)
                 let! bytes = budget.ReadBoundedAsync(input, ct)
-                return! Pipeline.run bytes null cfg checkpoint ct
+                return! Pipeline.run inference bytes null cfg checkpoint ct
             })
 
-    let path (file: string) config checkpoint (ct: CancellationToken) =
+    let path (inference: InferenceRuntime) (file: string) config checkpoint (ct: CancellationToken) =
         guard (fun () ->
             task {
                 if String.IsNullOrWhiteSpace file then
                     raise (HelixException(HelixErrorKind.InvalidConfiguration, "Input path is required."))
                 use input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true)
-                return! stream input config checkpoint ct
+                return! stream inference input config checkpoint ct
             })
 
-    let pages (images: PageImage[]) config checkpoint (ct: CancellationToken) =
+    let pages (inference: InferenceRuntime) (images: PageImage[]) config checkpoint (ct: CancellationToken) =
         guard (fun () ->
             task {
                 if isNull images || images.Length = 0 then
@@ -63,38 +64,72 @@ module private ExtractorSupport =
                     total <- total + image.Bytes.LongLength
                     budget.CheckInput total
                 let snapshot = images |> Array.map (fun image -> { image with Bytes = Array.copy image.Bytes })
-                return! Pipeline.run [||] snapshot cfg checkpoint ct
+                return! Pipeline.run inference [||] snapshot cfg checkpoint ct
             })
 
 /// Public entry point. Each call is isolated and returns a complete document or one typed error.
+/// HTTP clients and circuit breakers are owned by the extractor and reused across calls.
 type HelixExtractor() =
+    let inference = new InferenceRuntime()
+    let mutable disposed = 0
+
+    let throwIfDisposed () =
+        if disposed <> 0 then
+            raise (ObjectDisposedException(nameof HelixExtractor))
+
+    /// Read-only circuit states and recent failure counts for endpoints used by this extractor.
+    member _.GetHealth() : InferenceHealthSnapshot =
+        throwIfDisposed ()
+        inference.GetHealth()
 
     member _.ExtractAsync(stream: Stream, config: HelixConfiguration) : Task<HelixResult> =
-        ExtractorSupport.stream stream config null CancellationToken.None
+        throwIfDisposed ()
+        ExtractorSupport.stream inference stream config null CancellationToken.None
 
     member _.ExtractAsync(stream: Stream, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
-        ExtractorSupport.stream stream config null cancellationToken
+        throwIfDisposed ()
+        ExtractorSupport.stream inference stream config null cancellationToken
 
     member _.ExtractAsync(path: string, config: HelixConfiguration) : Task<HelixResult> =
-        ExtractorSupport.path path config null CancellationToken.None
+        throwIfDisposed ()
+        ExtractorSupport.path inference path config null CancellationToken.None
 
     member _.ExtractAsync(path: string, config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
-        ExtractorSupport.path path config null cancellationToken
+        throwIfDisposed ()
+        ExtractorSupport.path inference path config null cancellationToken
 
     member _.ExtractAsync(pages: PageImage[], config: HelixConfiguration) : Task<HelixResult> =
-        ExtractorSupport.pages pages config null CancellationToken.None
+        throwIfDisposed ()
+        ExtractorSupport.pages inference pages config null CancellationToken.None
 
     member _.ExtractAsync(pages: PageImage[], config: HelixConfiguration, cancellationToken: CancellationToken) : Task<HelixResult> =
-        ExtractorSupport.pages pages config null cancellationToken
+        throwIfDisposed ()
+        ExtractorSupport.pages inference pages config null cancellationToken
 
     member _.ExtractResumableAsync(stream: Stream, config: HelixConfiguration, checkpoint: byte[]) : Task<HelixResult> =
-        ExtractorSupport.stream stream config checkpoint CancellationToken.None
+        throwIfDisposed ()
+        ExtractorSupport.stream inference stream config checkpoint CancellationToken.None
 
     member _.ExtractResumableAsync(stream: Stream, config: HelixConfiguration, checkpoint: byte[], cancellationToken: CancellationToken) : Task<HelixResult> =
-        ExtractorSupport.stream stream config checkpoint cancellationToken
+        throwIfDisposed ()
+        ExtractorSupport.stream inference stream config checkpoint cancellationToken
 
     member _.ExtractResumableAsync(path: string, config: HelixConfiguration, checkpoint: byte[], cancellationToken: CancellationToken) : Task<HelixResult> =
-        ExtractorSupport.path path config checkpoint cancellationToken
+        throwIfDisposed ()
+        ExtractorSupport.path inference path config checkpoint cancellationToken
 
     member _.ExtractResumableAsync(pages: PageImage[], config: HelixConfiguration, checkpoint: byte[], cancellationToken: CancellationToken) : Task<HelixResult> =
-        ExtractorSupport.pages pages config checkpoint cancellationToken
+        throwIfDisposed ()
+        ExtractorSupport.pages inference pages config checkpoint cancellationToken
+
+    interface IDisposable with
+        member _.Dispose() =
+            if Interlocked.Exchange(&disposed, 1) = 0 then
+                inference.Dispose()
+
+    interface IAsyncDisposable with
+        member _.DisposeAsync() =
+            if Interlocked.Exchange(&disposed, 1) = 0 then
+                inference.DisposeAsync()
+            else
+                ValueTask.CompletedTask
