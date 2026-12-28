@@ -1,0 +1,59 @@
+Helix offline dictionaries
+==========================
+
+These compressed word lists are bundled for offline lookup. Helix does not download dictionaries at runtime.
+
+Words were Unicode-normalized to NFC, lowercased without stripping diacritics, filtered to alphabetic tokens, and capped at 160,000 entries per language.
+
+Sources
+-------
+
+AOSP LatinIME dictionaries (Apache License 2.0)
+  Copyright (C) The Android Open Source Project
+  Languages: Croatian, Czech, Danish, Dutch, English, Finnish, French, German, Greek, Italian, Latvian, Lithuanian, Polish, Portuguese, Romanian, Slovenian, Spanish, Swedish
+  Source: https://android.googlesource.com/platform/packages/inputmethods/LatinIME dictionaries/*_wordlist.combined
+
+Bulgarian Hunspell dictionary (used under the MPL 1.1 option of the GPL/LGPL/MPL tri-license)
+  Copyright (C) 2001 Radostin Radnev and the bgOffice project
+  Inflected forms expanded from bg_BG.aff / bg_BG.dic
+  Source: https://github.com/LibreOffice/dictionaries/tree/master/bg_BG
+
+Hungarian Hunspell dictionary (used under the MPL 2.0 option of the MPL/LGPL dual license)
+  Copyright (C) László Németh and Ferenc Godó
+  Stem list from hu_HU.dic; full affix expansion was not available with the bundled expander
+  Source: https://github.com/LibreOffice/dictionaries/tree/master/hu_HU
+
+Slovak Hunspell dictionary (used under the MPL 1.1 option of the GPL/LGPL/MPL tri-license)
+  sk-spell project
+  Inflected forms expanded from sk_SK.aff / sk_SK.dic
+  Source: https://github.com/LibreOffice/dictionaries/tree/master/sk_SK
+
+Estonian word lists (CC BY 4.0)
+  Eesti Keele Instituut
+  vormid.txt and lemmad.txt, compound bars removed
+  Source: https://arhiiv.eki.ee/tarkvara/wordlist/
+
+Irish and Maltese Wikipedia title word lists (CC0)
+  Derived from Wikidata / Wikipedia interwiki titles
+  Source: https://github.com/open-dsl-dict/wikidict-dsl-wordlist
+
+Maltese IDS word list (CC BY 4.0)
+  Michael Spagnol and Bernard Comrie, Intercontinental Dictionary Series
+  Source: https://github.com/intercontinental-dictionary-series/spagnolmaltese
+
+German word list (CC0 1.0)
+  Markus Enzenberger and contributors
+  Source: https://github.com/enz/german-wordlist
+
+Italian inflected word list (MIT)
+  Francesco Napoletano, 280000_parole_italiane.txt
+  Source: https://github.com/napolux/paroleitaliane
+  The CC BY-SA verb conjugation file from that repository was not used.
+
+English SCOWL / Hunspell en_US stems (permissive SCOWL notice)
+  Copyright 2000-2026 Kevin Atkinson
+  Source: system en_US dictionary derived from SCOWL
+
+Changes
+-------
+Helix extracted word forms, normalized Unicode, lowercased entries, removed punctuation-only tokens, merged sources, and compressed the result. Frequency ranks and Hunspell flags were discarded.

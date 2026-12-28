@@ -32,4 +32,11 @@
     <ProjectReference Include="..\Helix.Core\Helix.Core.fsproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Dictionaries\*.txt.gz">
+      <LogicalName>Helix.Adapters.Dictionaries.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <None Include="Dictionaries\NOTICE.txt" />
+  </ItemGroup>
+
 </Project>
