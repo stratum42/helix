@@ -136,12 +136,23 @@ public static class RasterCodec
                     var x0 = (int)Math.Floor(srcX);
                     var x1 = Math.Min(source.Width - 1, x0 + 1);
                     var fx = srcX - x0;
-                    for (var c = 0; c < 4; c++)
-                    {
-                        var a = top[x0 * 4 + c] + (top[x1 * 4 + c] - top[x0 * 4 + c]) * fx;
-                        var b = bottom[x0 * 4 + c] + (bottom[x1 * 4 + c] - bottom[x0 * 4 + c]) * fx;
-                        row[x * 4 + c] = (byte)Math.Clamp(Math.Round(a + (b - a) * fy), 0, 255);
-                    }
+                    var p00 = System.Runtime.Intrinsics.Vector128.Create(
+                        (float)top[x0 * 4], top[x0 * 4 + 1], top[x0 * 4 + 2], top[x0 * 4 + 3]);
+                    var p01 = System.Runtime.Intrinsics.Vector128.Create(
+                        (float)top[x1 * 4], top[x1 * 4 + 1], top[x1 * 4 + 2], top[x1 * 4 + 3]);
+                    var p10 = System.Runtime.Intrinsics.Vector128.Create(
+                        (float)bottom[x0 * 4], bottom[x0 * 4 + 1], bottom[x0 * 4 + 2], bottom[x0 * 4 + 3]);
+                    var p11 = System.Runtime.Intrinsics.Vector128.Create(
+                        (float)bottom[x1 * 4], bottom[x1 * 4 + 1], bottom[x1 * 4 + 2], bottom[x1 * 4 + 3]);
+                    var wx = System.Runtime.Intrinsics.Vector128.Create((float)fx);
+                    var wy = System.Runtime.Intrinsics.Vector128.Create((float)fy);
+                    var upper = p00 + (p01 - p00) * wx;
+                    var lower = p10 + (p11 - p10) * wx;
+                    var value = upper + (lower - upper) * wy + System.Runtime.Intrinsics.Vector128.Create(0.5f);
+                    row[x * 4] = (byte)value.GetElement(0);
+                    row[x * 4 + 1] = (byte)value.GetElement(1);
+                    row[x * 4 + 2] = (byte)value.GetElement(2);
+                    row[x * 4 + 3] = (byte)value.GetElement(3);
                 }
             }
         });

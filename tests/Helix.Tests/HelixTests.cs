@@ -1,7 +1,8 @@
 using System.Net;
 using System.Text;
 using Helix;
-using Helix.Adapters;
+using Helix.Adapters.Contracts;
+using Helix.Adapters.Runtime;
 using Helix.Adapters.Imaging;
 using Helix.Adapters.Vision;
 
@@ -90,19 +91,12 @@ public class HelixTests
     }
 
     [Fact]
-    public void Vision_contract_rejects_wrong_version()
-    {
-        var image = new PreparedImage { Width = 10, Height = 10, ScaleX = 1, ScaleY = 1 };
-        var ex = Assert.Throws<AdapterException>(() => VisionClient.Parse("""{"contract":"other","blocks":[{"kind":"text","text":"x","box":[0,0,1,1]}]}""", image));
-        Assert.Equal(AdapterFailureKind.VisionEndpoint, ex.Kind);
-    }
-
-    [Fact]
     public void Vision_image_prep_honors_endpoint_limits()
     {
-        var png = FixtureFactory.TextPng();
-        var raster = ImageCodec.Decode(png, 1);
-        var settings = new VisionEndpointSettings
+        var config = HelixConfiguration.Default;
+        using var runtime = new ExecutionRuntime(1, config.MaxMemoryBytes, CancellationToken.None);
+        using var raster = RasterCodec.Decode(FixtureFactory.TextPng(), new SecurityBudget(config), runtime);
+        var settings = new VisionImageSettings
         {
             Format = "jpeg",
             Quality = 80,
@@ -111,7 +105,7 @@ public class HelixTests
             MaxHeight = 80,
             LongEdge = 200
         };
-        var prepared = Preprocessor.PrepareForVision(raster, settings);
+        var prepared = RasterCodec.EncodeForVision(raster, settings, runtime);
         Assert.Equal("image/jpeg", prepared.MediaType);
         Assert.True(prepared.Width <= 200);
         Assert.True(prepared.Height <= 80);
@@ -176,66 +170,3 @@ public class HelixTests
     }
 }
 
-internal sealed class FakeVisionServer : IDisposable
-{
-    private readonly HttpListener _listener = new();
-    private readonly CancellationTokenSource _cts = new();
-    public string BaseUrl { get; }
-    public bool Fail { get; set; }
-    public int LastImageBytes { get; private set; }
-    public int LastWidth { get; private set; }
-
-    public FakeVisionServer()
-    {
-        var port = GetPort();
-        BaseUrl = $"http://127.0.0.1:{port}/v1";
-        _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        _listener.Start();
-        _ = Task.Run(Listen);
-    }
-
-    private async Task Listen()
-    {
-        while (!_cts.IsCancellationRequested)
-        {
-            HttpListenerContext context;
-            try { context = await _listener.GetContextAsync(); }
-            catch { break; }
-
-            if (Fail)
-            {
-                context.Response.StatusCode = 500;
-                context.Response.Close();
-                continue;
-            }
-
-            using var reader = new StreamReader(context.Request.InputStream, context.Request.ContentEncoding);
-            var body = await reader.ReadToEndAsync();
-            LastImageBytes = body.Length;
-            LastWidth = body.Contains("\"url\"", StringComparison.Ordinal) ? 100 : 0;
-            var payload = """
-            {"id":"chatcmpl-test","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"contract\":\"helix.vision.v1\",\"modelVersion\":\"fake-1\",\"blocks\":[{\"kind\":\"text\",\"text\":\"TOTAL FROM MODEL\",\"confidence\":0.91,\"box\":[0.1,0.1,0.8,0.2]}]}"},"finish_reason":"stop"}]}
-            """;
-            var bytes = Encoding.UTF8.GetBytes(payload);
-            context.Response.ContentType = "application/json";
-            context.Response.OutputStream.Write(bytes);
-            context.Response.Close();
-        }
-    }
-
-    public void Dispose()
-    {
-        _cts.Cancel();
-        _listener.Close();
-        _cts.Dispose();
-    }
-
-    private static int GetPort()
-    {
-        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
-}

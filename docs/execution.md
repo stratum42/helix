@@ -1,0 +1,38 @@
+# Helix execution model
+
+Each extraction creates one `ExecutionRuntime`. The runtime owns the CPU budget, the vision-request budget, page admission, pixel-buffer pool, cancellation, and diagnostics for that call.
+
+## Data parallelism
+
+Pixel kernels are selected once per invocation. The runtime selects Vector512, Vector256, Vector128, or scalar code according to hardware support. Vector128 also supports ARM64. Every vector kernel has a scalar reference implementation.
+
+Large images are divided into contiguous row ranges. The calling worker already holds a CPU permit. Additional workers start only when another permit is immediately available, so a worker never waits for a permit held by itself. Small images run inline.
+
+## Pipeline parallelism
+
+Pages pass through six stages connected by bounded channels:
+
+1. Load native content and render or decode the page.
+2. Correct geometry and prepare color and OCR images.
+3. Run OCR, handwriting analysis, vision, and layout detection.
+4. Fuse the results.
+5. Encode and interpret figures and recognize text in embedded images.
+6. Assemble reading order and save the page checkpoint.
+
+A page must acquire a page slot and a memory reservation before entering the pipeline. It releases both after its checkpoint is saved or when processing fails. Backpressure stops the producer when downstream queues are full.
+
+## Execution parallelism
+
+OCR engines, handwriting variants, vision requests, and independent figures run as explicit fork-and-join operations. Vision requests use a separate limit and do not hold CPU permits while waiting for the network.
+
+## Sequential operations
+
+- The producer admits pages in document order to keep admission deterministic and bounded.
+- Secondary vision starts only after the primary result has been compared with OCR.
+- Final reading-order assembly uses recursive spatial cuts.
+- Relationships between pages are linked after all pages are available, because they depend on adjacent pages.
+- Failure handling waits for every worker before disposing the document and runtime.
+
+## Diagnostics
+
+Set `HelixConfiguration.Trace` to receive stage duration, queue time, and the number of active CPU workers. Trace events do not contain document content or credentials.

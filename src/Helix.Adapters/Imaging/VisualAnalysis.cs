@@ -62,13 +62,6 @@ public static class VisualAnalysis
             }
         }
 
-        var lines = DetectLines(color, runtime, ct);
-        if (lines.Horizontal.Length >= 2 && lines.Vertical.Length >= 2)
-        {
-            var table = Union(lines.Horizontal.AddRange(lines.Vertical));
-            regions.Add(new VisualRegion(ElementType.Table, table, 0.74));
-        }
-
         return regions.ToImmutable();
     }
 
@@ -132,46 +125,80 @@ public static class VisualAnalysis
         var height = bottom - top;
         if (width < 4 || height < 4) return 0;
 
-        var widths = new List<double>();
-        var baselines = new List<double>();
-        var transitions = 0;
-        var ink = 0;
-        for (var y = top; y < bottom; y++)
+        var ink = new bool[width * height];
+        var colored = 0;
+        var inkCount = 0;
+        for (var y = 0; y < height; y++)
         {
-            var row = color.Row(y);
-            var run = 0;
-            var lastInk = false;
-            var lowest = -1;
-            for (var x = left; x < right; x++)
+            var row = color.Row(top + y);
+            for (var x = 0; x < width; x++)
             {
-                var i = x * 4;
-                var lum = (row[i] * 29 + row[i + 1] * 150 + row[i + 2] * 77) >> 8;
-                var dark = lum < 140;
-                if (dark)
+                var i = (left + x) * 4;
+                int b = row[i], g = row[i + 1], r = row[i + 2];
+                var luminance = (b * 29 + g * 150 + r * 77) >> 8;
+                var saturation = Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b));
+                if (luminance < 160 || (saturation > 70 && luminance < 210))
                 {
-                    ink++;
-                    lowest = y;
-                    run++;
+                    ink[y * width + x] = true;
+                    inkCount++;
+                    if (saturation > 60) colored++;
                 }
-                else if (run > 0)
-                {
-                    widths.Add(run);
-                    run = 0;
-                }
-                if (dark != lastInk) transitions++;
-                lastInk = dark;
             }
-            if (run > 0) widths.Add(run);
-            if (lowest >= 0) baselines.Add(lowest);
         }
+        if (inkCount < 8) return 0;
 
-        if (ink < 8 || widths.Count < 3) return 0;
-        var strokeVar = Coefficient(widths);
-        var baselineVar = baselines.Count > 2 ? Coefficient(baselines) : 0;
-        var density = ink / (double)(width * height);
-        var irregular = Math.Clamp(strokeVar * 0.55 + baselineVar * 1.8 + Math.Min(0.3, transitions / (double)(width * height) * 8), 0, 1);
-        if (density is < 0.01 or > 0.55) irregular *= 0.6;
-        return Math.Clamp(irregular, 0, 1);
+        var heights = new List<double>();
+        var bottoms = new List<double>();
+        var widths = new List<double>();
+        var queue = new Queue<int>();
+        for (var start = 0; start < ink.Length; start++)
+        {
+            if (!ink[start]) continue;
+            ink[start] = false;
+            queue.Enqueue(start);
+            int minX = width, maxX = 0, minY = height, maxY = 0, count = 0;
+            while (queue.Count > 0)
+            {
+                var index = queue.Dequeue();
+                var x = index % width;
+                var y = index / width;
+                count++;
+                minX = Math.Min(minX, x); maxX = Math.Max(maxX, x);
+                minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
+                for (var dy = -1; dy <= 1; dy++)
+                for (var dx = -1; dx <= 1; dx++)
+                {
+                    var nx = x + dx;
+                    var ny = y + dy;
+                    if ((uint)nx >= (uint)width || (uint)ny >= (uint)height) continue;
+                    var next = ny * width + nx;
+                    if (!ink[next]) continue;
+                    ink[next] = false;
+                    queue.Enqueue(next);
+                }
+            }
+            if (count >= 8)
+            {
+                heights.Add(maxY - minY + 1);
+                bottoms.Add(maxY);
+                widths.Add(maxX - minX + 1);
+            }
+        }
+        if (heights.Count < 2) return 0;
+
+        var meanHeight = Math.Max(1, heights.Average());
+        var baselineMean = bottoms.Average();
+        var baselineDeviation = Math.Sqrt(bottoms.Average(v => (v - baselineMean) * (v - baselineMean))) / meanHeight;
+        var heightVariation = Coefficient(heights);
+        var connected = widths.Count(w => w > meanHeight * 1.6) / (double)widths.Count;
+        var colorRatio = colored / (double)inkCount;
+
+        var score =
+            Math.Clamp((baselineDeviation - 0.10) / 0.25, 0, 1) * 0.30
+            + Math.Clamp((heightVariation - 0.25) / 0.45, 0, 1) * 0.20
+            + connected * 0.25
+            + colorRatio * 0.25;
+        return Math.Clamp(score, 0, 1);
     }
 
     public static ChartInfo? AnalyzeChart(Raster color, BoundingBox region, ImmutableArray<RecognizedToken> tokens)
@@ -510,14 +537,6 @@ public static class VisualAnalysis
         }
         merged.Add(current);
         return [.. merged];
-    }
-
-    private static BoundingBox Union(ImmutableArray<BoundingBox> boxes)
-    {
-        var current = boxes[0];
-        for (var i = 1; i < boxes.Length; i++)
-            current = current.Union(boxes[i]);
-        return current;
     }
 
     private static BoundingBox Clamp(BoundingBox bounds, Raster image) =>
