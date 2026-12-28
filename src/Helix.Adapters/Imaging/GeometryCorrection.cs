@@ -174,7 +174,7 @@ internal static class GeometryCorrection
             for (var row = col + 1; row < 8; row++)
                 if (Math.Abs(a[row, col]) > Math.Abs(a[pivot, col])) pivot = row;
             if (Math.Abs(a[pivot, col]) < 1e-12)
-                throw new Helix.Adapters.Contracts.HelixException(Helix.HelixErrorKind.InternalFailure, "Perspective transform could not be solved.");
+                throw new HelixException(HelixErrorKind.InternalFailure, "Perspective transform could not be solved.");
             if (pivot != col)
             {
                 for (var k = col; k < 9; k++)

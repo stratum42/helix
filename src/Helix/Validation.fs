@@ -12,6 +12,9 @@ module Validation =
 
     let private supported = languages.ToFrozenDictionary((fun x -> x), StringComparer.OrdinalIgnoreCase)
 
+    let private allowedDimensions =
+        set [ 256; 512; 768; 1024; 1536; 2048 ]
+
     let private invalid message =
         raise (HelixException(HelixErrorKind.InvalidConfiguration, message))
 
@@ -29,14 +32,34 @@ module Validation =
     let private positive (name: string) (value: Nullable<int>) =
         require (not value.HasValue || value.Value > 0) (name + " must be positive.")
 
+    let private requireHttpUrl (name: string) (url: string) =
+        let mutable uri = Unchecked.defaultof<Uri>
+        require
+            (not (String.IsNullOrWhiteSpace url)
+             && Uri.TryCreate(url, UriKind.Absolute, &uri)
+             && (uri.Scheme = Uri.UriSchemeHttp || uri.Scheme = Uri.UriSchemeHttps))
+            (name + " base URL must be an absolute HTTP or HTTPS URL.")
+        require (String.IsNullOrWhiteSpace uri.UserInfo) (name + " base URL must not contain credentials.")
+
+    let private resolveKey (name: string) (apiKey: string) (variable: string) =
+        let hasKey = not (String.IsNullOrWhiteSpace apiKey)
+        let hasVariable = not (String.IsNullOrWhiteSpace variable)
+        let resolvers =
+            dict
+                [ (true, false), fun () -> apiKey
+                  (true, true), fun () -> apiKey
+                  (false, false), fun () -> ""
+                  (false, true),
+                  fun () ->
+                      let value = Environment.GetEnvironmentVariable variable
+                      require (not (String.IsNullOrWhiteSpace value)) (name + " API key environment variable '" + variable + "' is not set.")
+                      value ]
+        resolvers[(hasKey, hasVariable)]()
+
     let private endpoint (name: string) (value: VisionEndpoint) =
         if Geometry.isNull value then value
         else
-            let mutable uri = Unchecked.defaultof<Uri>
-            require
-                (Uri.TryCreate(value.BaseUrl, UriKind.Absolute, &uri)
-                 && (uri.Scheme = Uri.UriSchemeHttp || uri.Scheme = Uri.UriSchemeHttps))
-                (name + " base URL must be an absolute HTTP or HTTPS URL.")
+            requireHttpUrl name value.BaseUrl
             require (not (String.IsNullOrWhiteSpace value.Model)) (name + " model is required.")
             require (value.Timeout > TimeSpan.Zero) (name + " timeout must be positive.")
             require (value.RetryLimit >= 0 && value.RetryLimit <= 10) (name + " retry limit must be between 0 and 10.")
@@ -50,7 +73,50 @@ module Validation =
             require (format = "png" || format = "jpeg" || format = "jpg" || format = "webp") (name + " image format must be png, jpeg, or webp.")
             require (image.Quality >= 1 && image.Quality <= 100) (name + " image quality must be between 1 and 100.")
             require (image.QualityFloor >= 1 && image.QualityFloor <= image.Quality) (name + " image quality floor must be between 1 and the configured quality.")
-            { value with Image = { image with Format = format } }
+            { value with
+                ApiKey = resolveKey name value.ApiKey value.ApiKeyEnvironmentVariable
+                Image = { image with Format = format } }
+
+    let private validateEmbeddingShape (value: EmbeddingEndpoint) =
+        require (allowedDimensions.Contains value.Dimensions) "Embedding dimensions must be 256, 512, 768, 1024, 1536, or 2048."
+        require (value.MaxUnitTokens >= 1 && value.MaxUnitTokens <= 8192) "Embedding token budget must be between 1 and 8192."
+        require (value.BatchSize >= 1 && value.BatchSize <= 256) "Embedding batch size must be between 1 and 256."
+        require (value.Timeout > TimeSpan.Zero) "Embedding timeout must be positive."
+
+    let private embeddings (value: EmbeddingEndpoint) =
+        if Geometry.isNull value then value
+        else
+            validateEmbeddingShape value
+            let configured = not (String.IsNullOrWhiteSpace value.BaseUrl)
+            let handlers =
+                dict
+                    [ false, fun () -> value
+                      true,
+                      fun () ->
+                          requireHttpUrl "Embedding" value.BaseUrl
+                          require (not (String.IsNullOrWhiteSpace value.Model)) "Embedding model is required."
+                          { value with ApiKey = resolveKey "Embedding" value.ApiKey value.ApiKeyEnvironmentVariable } ]
+            handlers[configured]()
+
+    let private storage (value: StorageSettings) =
+        let value = if Geometry.isNull value then StorageSettings.Default else value
+        require (not (String.IsNullOrWhiteSpace value.Directory)) "Storage directory is required."
+        require (value.MaxDiskBytes > 0L) "Storage disk quota must be positive."
+        require (value.RetentionPeriod >= TimeSpan.Zero) "Storage retention period cannot be negative."
+        value
+
+    let private resilience (value: ResilienceSettings) =
+        let value = if Geometry.isNull value then ResilienceSettings.Default else value
+        require (value.RetryLimit >= 0 && value.RetryLimit <= 10) "Retry limit must be between 0 and 10."
+        require (value.InitialRetryDelay > TimeSpan.Zero) "Initial retry delay must be positive."
+        require (value.MaxRetryDelay >= value.InitialRetryDelay) "Maximum retry delay must be at least the initial retry delay."
+        require (value.CircuitFailureThreshold >= 1 && value.CircuitFailureThreshold <= 100) "Circuit failure threshold must be between 1 and 100."
+        require (value.CircuitOpenDuration > TimeSpan.Zero) "Circuit open duration must be positive."
+        require (value.RecoveryAttempts >= 0 && value.RecoveryAttempts <= 10) "Recovery attempts must be between 0 and 10."
+        require
+            (not value.ExtractionDeadline.HasValue || value.ExtractionDeadline.Value > TimeSpan.Zero)
+            "Extraction deadline must be positive when set."
+        value
 
     let private copy (values: 'T[]) = if isNull values then [||] else Array.copy values
 
@@ -75,6 +141,8 @@ module Validation =
              && c.SecondaryDisagreementThreshold <= 1.0)
             "Disagreement threshold must be between 0 and 1."
         require (c.MinimumNativeTextLength >= 0) "Minimum native text length cannot be negative."
+        if c.TesseractEnabled then
+            require (not (String.IsNullOrWhiteSpace c.TessDataPath)) "Tesseract is enabled but the tessdata directory is missing."
         let masks = copy c.InkColors
         for mask in masks do
             require (not (Geometry.isNull mask)) "Ink color masks cannot contain null."
@@ -84,4 +152,13 @@ module Validation =
             SecondaryVision = endpoint "Secondary vision" c.SecondaryVision
             Languages = copy c.Languages |> Array.map normalizeLanguage |> Array.distinct
             AdditionalVocabulary = copy c.AdditionalVocabulary
-            InkColors = masks }
+            InkColors = masks
+            Embeddings = embeddings c.Embeddings
+            Storage = storage c.Storage
+            Resilience = resilience c.Resilience
+            Limits =
+                { MaxCompressedBytes = l.MaxCompressedBytes
+                  MaxUncompressedBytes = l.MaxUncompressedBytes
+                  MaxExpansionRatio = l.MaxExpansionRatio
+                  MaxNestingDepth = l.MaxNestingDepth
+                  MaxEntryCount = l.MaxEntryCount } }

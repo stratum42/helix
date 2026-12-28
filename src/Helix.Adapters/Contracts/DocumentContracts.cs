@@ -3,12 +3,6 @@ using Helix;
 
 namespace Helix.Adapters.Contracts;
 
-public sealed class HelixException(HelixErrorKind kind, string message, Exception? inner = null)
-    : Exception(message, inner)
-{
-    public HelixErrorKind Kind { get; } = kind;
-}
-
 public enum DocumentKind
 {
     Docx,

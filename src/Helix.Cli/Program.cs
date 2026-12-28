@@ -8,6 +8,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
     Console.WriteLine("""
         Usage: helix <document> [options]
           Supported formats: DOCX, PDF, JPEG, PNG, TIFF, SVG
+          --config PATH             Load settings from helix.json
           --vision-url URL          OpenAI-compatible primary vision endpoint
           --vision-model MODEL      Vision model name
           --vision-key KEY          Vision API key (or HELIX_VISION_KEY)
@@ -19,11 +20,29 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
           --handwriting             Force handwriting recognition
           --json                    Write the complete document as JSON
           --trace                   Write execution diagnostics to standard error
+        Command-line options override values loaded from --config.
         """);
     return 0;
 }
 
-var config = HelixConfiguration.Default;
+using var cancellation = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    cancellation.Cancel();
+};
+
+HelixConfiguration config;
+try
+{
+    config = await LoadConfigurationAsync(args, cancellation.Token);
+}
+catch (Exception ex) when (ex is HelixException or ArgumentException)
+{
+    Console.Error.WriteLine(ex is HelixException helix ? $"{helix.Kind}: {helix.Message}" : ex.Message);
+    return 1;
+}
+
 var json = false;
 
 VisionEndpoint Endpoint() =>
@@ -52,7 +71,8 @@ var valued = new Dictionary<string, Action<string>>
     ["--profile"] = value => config.ImageProfile = profiles.TryGetValue(value, out var profile)
         ? profile : throw new ArgumentException($"Unknown image profile '{value}'."),
     ["--languages"] = value => config.Languages = value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-    ["--parallel"] = value => config.MaxDegreeOfParallelism = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture)
+    ["--parallel"] = value => config.MaxDegreeOfParallelism = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
+    ["--config"] = _ => { }
 }.ToFrozenDictionary();
 
 var flags = new Dictionary<string, Action>
@@ -80,19 +100,15 @@ try
         else
             throw new ArgumentException($"Unknown option '{args[i]}'.");
     }
+
+    if (config.PrimaryVision is not null && string.IsNullOrWhiteSpace(config.PrimaryVision.ApiKey))
+        config.PrimaryVision.ApiKey = Environment.GetEnvironmentVariable("HELIX_VISION_KEY") ?? config.PrimaryVision.ApiKey;
 }
 catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
 {
     Console.Error.WriteLine(ex.Message);
     return 1;
 }
-
-using var cancellation = new CancellationTokenSource();
-Console.CancelKeyPress += (_, e) =>
-{
-    e.Cancel = true;
-    cancellation.Cancel();
-};
 
 var result = await new HelixExtractor().ExtractAsync(args[0], config, cancellation.Token);
 if (!result.Succeeded)
@@ -121,6 +137,25 @@ foreach (var page in result.Document.Pages)
         Print(block, 1);
 }
 return 0;
+
+static async Task<HelixConfiguration> LoadConfigurationAsync(string[] args, CancellationToken cancellationToken)
+{
+    string? configPath = null;
+    for (var i = 1; i < args.Length; i++)
+    {
+        if (args[i] != "--config")
+            continue;
+        if (configPath is not null)
+            throw new ArgumentException("Option '--config' can be specified only once.");
+        if (++i >= args.Length)
+            throw new ArgumentException("Option '--config' requires a value.");
+        configPath = args[i];
+    }
+
+    return configPath is null
+        ? HelixConfiguration.Default
+        : await HelixConfiguration.LoadAsync(configPath, cancellationToken);
+}
 
 static void Print(Block block, int depth)
 {

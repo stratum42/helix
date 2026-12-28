@@ -1,0 +1,86 @@
+{
+  "primaryVision": {
+    "baseUrl": "https://vision.example.internal/v1",
+    "apiKeyEnvironmentVariable": "HELIX_VISION_KEY",
+    "model": "document-vision",
+    "timeout": "00:01:00",
+    "retryLimit": 2,
+    "image": {
+      "maxPixels": 4000000,
+      "maxEncodedBytes": 4194304,
+      "format": "png",
+      "quality": 85,
+      "qualityFloor": 40,
+      "longEdge": 1600
+    }
+  },
+  "secondaryVision": {
+    "baseUrl": "https://vision-secondary.example.internal/v1",
+    "apiKeyEnvironmentVariable": "HELIX_SECONDARY_VISION_KEY",
+    "model": "document-vision-secondary",
+    "timeout": "00:01:00",
+    "retryLimit": 2,
+    "image": {
+      "format": "jpeg",
+      "quality": 80,
+      "qualityFloor": 40,
+      "maxWidth": 1280,
+      "maxHeight": 1280,
+      "maxEncodedBytes": 1500000
+    }
+  },
+  "embeddings": {
+    "baseUrl": "https://embed.example.internal/v1",
+    "apiKeyEnvironmentVariable": "HELIX_EMBEDDING_KEY",
+    "model": "document-embed",
+    "dimensions": 2048,
+    "maxUnitTokens": 512,
+    "batchSize": 16,
+    "timeout": "00:01:00"
+  },
+  "storage": {
+    "directory": ".helix",
+    "maxDiskBytes": 10737418240,
+    "retainAfterSuccess": false,
+    "retentionPeriod": "7.00:00:00"
+  },
+  "resilience": {
+    "retryLimit": 2,
+    "initialRetryDelay": "00:00:00.2000000",
+    "maxRetryDelay": "00:00:10",
+    "circuitFailureThreshold": 5,
+    "circuitOpenDuration": "00:00:30",
+    "recoveryAttempts": 2,
+    "extractionDeadline": "00:10:00"
+  },
+  "limits": {
+    "maxCompressedBytes": 52428800,
+    "maxUncompressedBytes": 209715200,
+    "maxExpansionRatio": 100.0,
+    "maxNestingDepth": 3,
+    "maxEntryCount": 10000
+  },
+  "rasterizationDpi": 200,
+  "maxPagePixels": 20000000,
+  "programmaticOcrEnabled": true,
+  "tesseractEnabled": false,
+  "tessDataPath": null,
+  "tesseractLanguage": "eng",
+  "interpretFigures": false,
+  "containsHandwriting": false,
+  "containsSpecializedNotation": false,
+  "maxDegreeOfParallelism": 4,
+  "customSystemPrompt": null,
+  "secondaryDisagreementThreshold": 0.35,
+  "minimumNativeTextLength": 20,
+  "imageProfile": "auto",
+  "languages": ["en"],
+  "additionalVocabulary": [],
+  "inkColors": [],
+  "detectHandwriting": true,
+  "includeFigureImages": null,
+  "maxMemoryBytes": 1073741824,
+  "maxPages": 2000,
+  "generateLexemes": true,
+  "generateTrigrams": true
+}

@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="Unicode.fs" />
     <Compile Include="Domain.fs" />
+    <Compile Include="ConfigurationJson.fs" />
     <Compile Include="Configuration.fs" />
   </ItemGroup>
 </Project>
