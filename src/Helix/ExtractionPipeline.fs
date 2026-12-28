@@ -729,11 +729,11 @@ module Pipeline =
                     let journal = PageJournal(records)
                     let! manifest = records.GetAsync(StoreKeys.Manifest, StoreJson.Default.StoreManifest, runtime.Token)
                     if isNull (box manifest) then
-                        do! records.PutAsync(StoreKeys.Manifest, StoreManifest(records.Id, fingerprint, DateTimeOffset.UtcNow, false), StoreJson.Default.StoreManifest, runtime.Token)
                         let images =
                             if isNull supplied then null
                             else supplied |> Array.map (fun image -> StoredImage(image.PageNumber, image.Bytes, image.MediaType))
                         do! records.PutAsync("input", StoredInput(input, images), StoreJson.Default.StoredInput, runtime.Token)
+                        do! records.PutAsync(StoreKeys.Manifest, StoreManifest(records.Id, fingerprint, DateTimeOffset.UtcNow, false), StoreJson.Default.StoreManifest, runtime.Token)
                     elif manifest.Fingerprint <> fingerprint then
                         raise (HelixException(HelixErrorKind.InvalidConfiguration, "Recovery data does not match the document or configuration."))
 
@@ -969,7 +969,9 @@ module Pipeline =
                                 do! store.PutAsync(StoreKeys.Recovery sequence, event, StoreJson.Default.RecoveryEvent, CancellationToken.None)
                                 do! Task.Delay(TimeSpan.FromMilliseconds(float (50 * context.Attempt)), deadline.Token)
                             else
-                                let retain = action <> RecoveryAction.Stop
+                                let retain =
+                                    action <> RecoveryAction.Stop
+                                    || not (String.IsNullOrEmpty context.RecoveryId)
                                 let! saved =
                                     task {
                                         if retain then
@@ -1016,7 +1018,9 @@ module Pipeline =
                         if deadline.IsCancellationRequested && not cancellationToken.IsCancellationRequested then
                             HelixErrorKind.DeadlineExceeded
                         else RecoveryPolicy.Classify ex
-                    let retain = not (obj.ReferenceEquals(store, null)) && RecoveryPolicy.For kind <> RecoveryAction.Stop
+                    let retain =
+                        not (obj.ReferenceEquals(store, null))
+                        && (RecoveryPolicy.For kind <> RecoveryAction.Stop || not (String.IsNullOrEmpty context.RecoveryId))
                     if not (obj.ReferenceEquals(store, null)) then
                         try
                             do! closeStore store (not retain)
