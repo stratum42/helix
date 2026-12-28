@@ -64,7 +64,7 @@
   "rasterizationDpi": 200,
   "maxPagePixels": 20000000,
   "programmaticOcrEnabled": true,
-  "tesseractEnabled": false,
+  "tesseractEnabled": true,
   "tessDataPath": null,
   "tesseractLanguage": "eng",
   "interpretFigures": false,

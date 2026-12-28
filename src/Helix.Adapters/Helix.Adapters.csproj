@@ -20,6 +20,12 @@
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
     <PackageReference Include="OfficeIMO.Word" Version="4.1.0" />
     <PackageReference Include="OpenAI" Version="2.15.0" />
+    <PackageReference Include="OpenCvSharp5" Version="5.1.0.20261220" />
+    <PackageReference Include="OpenCvSharp5.official.runtime.linux-arm64.slim" Version="5.1.0.20261220" />
+    <PackageReference Include="OpenCvSharp5.official.runtime.linux-x64.slim" Version="5.1.0.20261220" />
+    <PackageReference Include="OpenCvSharp5.runtime.osx.arm64" Version="5.1.0.20261220" />
+    <PackageReference Include="OpenCvSharp5.runtime.osx.x64" Version="5.1.0.20261220" />
+    <PackageReference Include="OpenCvSharp5.runtime.win.slim" Version="5.1.0.20261220" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="PdfPig.Rendering.Skia" Version="0.1.16.8" />
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="3.0.0" />

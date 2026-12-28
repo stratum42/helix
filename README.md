@@ -78,7 +78,8 @@ dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url htt
 - Extracts headings, lists, nested tables, forms, charts, diagrams, and embedded images
 - Separates chat turns and email messages by party, including quoted replies and attachment names
 - Rasterizes PDF pages and decodes JPEG, PNG, multi-page TIFF, and SVG
-- Runs PP-OCRv6 programmatic OCR, with PP-OCRv5 models for Greek and Bulgarian, and optional Tesseract
+- Runs Tesseract and PP-OCRv6 programmatic OCR, with PP-OCRv5 models for Greek and Bulgarian
+- Prepares scans, photos, and screenshots with OpenCV when the native runtime is available
 - Fuses native, OCR, and vision hypotheses using documented preference rules
 - Records indent, italic and underlined text, formulas, list markers, and legal sigils
 - Builds embedding units from document structure, including a whole heading or legal subsection, and keeps each formula, list item, and message whole
@@ -87,6 +88,6 @@ dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url htt
 
 See [docs/execution.md](docs/execution.md) for the execution model, [docs/configuration.md](docs/configuration.md) for `helix.json`, and [docs/vision-contract-v2.md](docs/vision-contract-v2.md) for the vision response contract.
 
-Tesseract is optional. Enable it only when `TessDataPath` points at language data and the platform native runtime is available.
+Tesseract is enabled by default. Helix resolves language data from `TessDataPath`, `TESSDATA_PREFIX`, or a system tessdata directory. If no language data is found, Tesseract is skipped and the remaining OCR engines continue. This repository is validated on Linux. Windows and macOS remain portable targets.
 
 Dictionary sources and licenses are listed in `src/Helix.Adapters/Dictionaries/NOTICE.txt`.

@@ -33,6 +33,9 @@ module Checkpoint =
                   string config.MaxPagePixels
                   string config.ProgrammaticOcrEnabled
                   string config.TesseractEnabled
+                  (if isNull config.TessDataPath then "" else config.TessDataPath)
+                  (if isNull config.TesseractLanguage then "" else config.TesseractLanguage)
+                  (if config.TesseractEnabled then Helix.Adapters.Ocr.TessDataCatalog.LanguageString config else "")
                   string config.InterpretFigures
                   string config.ContainsHandwriting
                   string config.ContainsSpecializedNotation

@@ -13,8 +13,8 @@ Large images are divided into contiguous row ranges. The calling worker already 
 Pages pass through six stages connected by bounded channels:
 
 1. Load native content and render or decode the page.
-2. Correct geometry and prepare color and OCR images.
-3. Run OCR, handwriting analysis, vision, and layout detection.
+2. Correct geometry and prepare color and OCR images. OpenCV performs perspective correction, deskew, contrast, ruled-line detection, and figure-region detection when its native runtime loads. The Skia path remains the fallback.
+3. Run Tesseract and PaddleOCR when enabled, then handwriting analysis, vision, and layout detection.
 4. Fuse the results.
 5. Encode and interpret figures and recognize text in embedded images.
 6. Assemble reading order and save the page checkpoint.

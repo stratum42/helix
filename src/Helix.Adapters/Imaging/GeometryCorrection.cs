@@ -8,6 +8,17 @@ internal static class GeometryCorrection
     public static (Raster Image, Transform ToSource, string? Step) CorrectPerspective(
         Raster source, ExecutionRuntime runtime, CancellationToken cancellationToken)
     {
+        if (OpenCvBridge.Available)
+        {
+            try
+            {
+                return OpenCvAnalysis.CorrectPerspective(source);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+            }
+        }
+
         var gray = GrayPlane.FromRaster(source, runtime.Kernels, runtime, cancellationToken);
         var sample = gray.Downsample(720);
         if (!TryFindQuad(sample, out var quad))
@@ -35,6 +46,17 @@ internal static class GeometryCorrection
     public static (Raster Image, Transform ToSource, string? Step) Deskew(
         Raster source, ExecutionRuntime runtime, CancellationToken cancellationToken)
     {
+        if (OpenCvBridge.Available)
+        {
+            try
+            {
+                return OpenCvAnalysis.Deskew(source);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+            }
+        }
+
         var gray = GrayPlane.FromRaster(source, runtime.Kernels, runtime, cancellationToken).Downsample(640);
         var bestAngle = 0.0;
         var bestScore = double.MinValue;

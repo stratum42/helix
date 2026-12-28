@@ -195,7 +195,7 @@ type HelixConfiguration =
           RasterizationDpi = 200
           MaxPagePixels = 20_000_000
           ProgrammaticOcrEnabled = true
-          TesseractEnabled = false
+          TesseractEnabled = true
           TessDataPath = null
           TesseractLanguage = "eng"
           InterpretFigures = false
@@ -509,8 +509,8 @@ module internal ConfigurationBinder =
              && c.SecondaryDisagreementThreshold <= 1.0)
             "Disagreement threshold must be between 0 and 1."
         require (c.MinimumNativeTextLength >= 0) "Minimum native text length cannot be negative."
-        if c.TesseractEnabled then
-            require (not (isBlank c.TessDataPath)) "Tesseract is enabled but the tessdata directory is missing."
+        if not (isBlank c.TessDataPath) then
+            require (Directory.Exists c.TessDataPath) "Tesseract tessdata directory is missing."
         let masks = copyArray c.InkColors
         for mask in masks do
             require (not (isNull mask)) "Ink color masks cannot contain null."

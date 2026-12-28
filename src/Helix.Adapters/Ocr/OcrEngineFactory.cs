@@ -10,8 +10,13 @@ public static class OcrEngineFactory
         var engines = new List<IOcrEngine>(2);
         if (config.ProgrammaticOcrEnabled)
             engines.Add(new PaddleOcrEngine(config));
-        if (config.TesseractEnabled)
-            engines.Add(new TesseractOcrEngine(config));
+        if (config.TesseractEnabled
+            && TesseractNative.Ensure()
+            && TessDataCatalog.TryResolve(config, out var path, out var languages))
+            engines.Add(new TesseractOcrEngine(config, path, TessDataCatalog.AvailableLanguages(path, languages)));
         return engines;
     }
+
+    public static bool TesseractAvailable(HelixConfiguration config) =>
+        config.TesseractEnabled && TesseractNative.Ensure() && TessDataCatalog.TryResolve(config, out _, out _);
 }

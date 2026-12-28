@@ -110,13 +110,17 @@ module Pipeline =
         (image: Raster)
         (variant: string)
         (steps: string[])
+        (profile: ImageProfile)
         : Task<OcrHypothesis[]> =
         task {
             let scripts = Recognition.scripts config services.Lexicon
             let jobs =
                 [| for engine in services.Ocr do
-                    for script in scripts do
-                        yield engine, script |]
+                    if engine.Name = "tesseract" then
+                        yield engine, (if scripts.Length = 0 then OcrScript.Latin else scripts[0])
+                    else
+                        for script in scripts do
+                            yield engine, script |]
             return!
                 ExecutionRuntime.MapAsync(
                     jobs,
@@ -126,7 +130,7 @@ module Pipeline =
                             "ocr",
                             page,
                             fun ct ->
-                                let result = engine.Recognize(image, script, ct)
+                                let result = engine.Recognize(image, script, profile, ct)
                                 OcrHypothesis(
                                     result.Engine,
                                     variant,
@@ -230,7 +234,7 @@ module Pipeline =
                             let variantSteps =
                                 if name = "baseline" then steps
                                 else Array.append steps [| "color-mask:" + name |]
-                            runOcr runtime services config page image name variantSteps)
+                            runOcr runtime services config page image name variantSteps ImageProfile.Screenshot)
                 let all = Array.concat hypotheses
                 let! tokens, notes =
                     runtime.CpuAsync(
@@ -278,18 +282,35 @@ module Pipeline =
 
     let private candidate origin block : Fusion.Candidate = { Block = block; Origin = origin }
 
+    let private tesseractBlock (block: Block) =
+        not (Geometry.isNull block.Provenance)
+        && not (isNull block.Provenance.Sources)
+        && block.Provenance.Sources |> Array.exists (fun source -> source = "tesseract")
+
+    let private mergeOcr (current: Block[]) (other: Block[]) =
+        let retained = ResizeArray<Block>(current)
+        for block in other do
+            let mutable matched = -1
+            let mutable best = 0.0
+            for i in 0 .. retained.Count - 1 do
+                let score = Geometry.iou retained[i].Bounds block.Bounds
+                if score > best then
+                    best <- score
+                    matched <- i
+            if matched >= 0 && best >= 0.45 then
+                let existing = retained[matched]
+                let close = abs (existing.Confidence - block.Confidence) <= 0.05
+                let preferNew =
+                    block.Confidence > existing.Confidence + 0.05
+                    || (close && tesseractBlock block && not (tesseractBlock existing))
+                if preferNew then retained[matched] <- block
+            else
+                retained.Add block
+        retained.ToArray()
+
     let private combineEngines (groups: Block[][]) =
         if groups.Length = 0 then [||]
-        else
-            groups[1..]
-            |> Array.fold
-                (fun (current: Block[]) other ->
-                    Fusion.fuse
-                        { NativeReliable = false; PreferVision = false; HighContrast = true }
-                        (Array.append
-                            (current |> Array.map (candidate Fusion.Origin.Ocr))
-                            (other |> Array.map (candidate Fusion.Origin.SecondaryVision))))
-                groups[0]
+        else groups |> Array.reduce mergeOcr
 
     let private recognize
         (runtime: ExecutionRuntime)
@@ -311,8 +332,8 @@ module Pipeline =
             else
                 let steps = array prepared.Steps
                 let ocrTask =
-                    if config.ProgrammaticOcrEnabled then
-                        runOcr runtime services config page prepared.Ocr "standard" steps
+                    if config.ProgrammaticOcrEnabled || config.TesseractEnabled then
+                        runOcr runtime services config page prepared.Ocr "standard" steps prepared.Profile
                     else Task.FromResult([||])
                 let visionTask =
                     callVision runtime services.Primary config.PrimaryVision page prepared.Color
@@ -543,7 +564,7 @@ module Pipeline =
                         let needsEmbeddedRecognition =
                             work.Source.Recognition <> RecognitionMode.Full
                             && not (Geometry.isNull block.Image)
-                            && config.ProgrammaticOcrEnabled
+                            && (config.ProgrammaticOcrEnabled || config.TesseractEnabled)
                             && block.Children.Length = 0
 
                         if not (needsImage || needsInterpretation || needsEmbeddedRecognition) then
@@ -582,7 +603,7 @@ module Pipeline =
                                             if needsEmbeddedRecognition then
                                                 task {
                                                     let! hypotheses =
-                                                        runOcr runtime services config page image "embedded-image" [| "embedded-image" |]
+                                                        runOcr runtime services config page image "embedded-image" [| "embedded-image" |] ImageProfile.Screenshot
                                                     let tokens = if hypotheses.Length = 0 then [||] else array hypotheses[0].Tokens
                                                     let local = Layout.fromTokens tokens [||] [||] [| "embedded-image" |]
                                                     let! regions = detectHandwriting runtime services config page image local
@@ -595,7 +616,8 @@ module Pipeline =
                                                                         image.Retain(),
                                                                         image.Retain(),
                                                                         Transform.Identity,
-                                                                        ImmutableArray<string>.Empty)
+                                                                        ImmutableArray<string>.Empty,
+                                                                        ImageProfile.Screenshot)
                                                                 let merged = mergeRegions regions
                                                                 let! results =
                                                                     ExecutionRuntime.MapAsync(
@@ -713,6 +735,13 @@ module Pipeline =
         : Task<HelixResult> =
         task {
             let runtime = new ExecutionRuntime(config.MaxDegreeOfParallelism, config.MaxMemoryBytes, cancellationToken, config.Trace)
+            if config.TesseractEnabled && not (OcrEngineFactory.TesseractAvailable config) && not (isNull config.Trace) then
+                config.Trace.Invoke(
+                    { Stage = "tesseract-unavailable"
+                      PageNumber = 0
+                      QueueMilliseconds = 0.0
+                      DurationMilliseconds = 0.0
+                      ActiveCpuWorkers = 0 })
             let services = new Services(config, inference, context.Store, cancellationToken)
             let mutable source: IDocumentSource = Unchecked.defaultof<_>
             let mutable store: Checkpoint.Store = Unchecked.defaultof<_>

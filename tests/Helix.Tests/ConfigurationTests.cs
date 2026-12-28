@@ -61,6 +61,7 @@ public class ConfigurationTests
         Assert.Equal(300, config.RasterizationDpi);
         Assert.Equal(HelixConfiguration.Default.MaxPages, config.MaxPages);
         Assert.True(config.ProgrammaticOcrEnabled);
+        Assert.True(config.TesseractEnabled);
         Assert.Null(config.PrimaryVision);
 
         config.RasterizationDpi = 150;

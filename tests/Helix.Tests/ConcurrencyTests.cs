@@ -17,6 +17,7 @@ public class ConcurrencyTests
 
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.MaxDegreeOfParallelism = 2;
         config.PrimaryVision = server.Endpoint();
         config.PrimaryVision.Timeout = TimeSpan.FromSeconds(90);
@@ -38,6 +39,7 @@ public class ConcurrencyTests
         using var server = new FakeVisionServer();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.MaxDegreeOfParallelism = 1;
         config.PrimaryVision = server.Endpoint();
         using var stream = new MemoryStream(ImageFixtures.Tiff(pages: 2));
@@ -53,9 +55,11 @@ public class ConcurrencyTests
         using var second = new FakeVisionServer { Content = """{"contract":"helix.vision.v2","blocks":[{"type":"paragraph","text":"SECOND","confidence":0.9,"box":[0.1,0.1,0.4,0.2]}]}""" };
         var a = HelixConfiguration.Default;
         a.ProgrammaticOcrEnabled = false;
+        a.TesseractEnabled = false;
         a.PrimaryVision = first.Endpoint();
         var b = HelixConfiguration.Default;
         b.ProgrammaticOcrEnabled = false;
+        b.TesseractEnabled = false;
         b.PrimaryVision = second.Endpoint();
         var pages = new[] { new PageImage { PageNumber = 1, Bytes = FixtureFactory.TextPng(), MediaType = "image/png" } };
 

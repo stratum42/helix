@@ -51,10 +51,11 @@ internal sealed class PaddleOcrEngine : IOcrEngine
 
     public string Name => "paddle";
 
-    public OcrHypothesis Recognize(Raster image, OcrScript script, CancellationToken cancellationToken)
+    public OcrHypothesis Recognize(Raster image, OcrScript script, ImageProfile profile, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
+        _ = profile;
         if (!_allowedScripts.Contains(script))
             throw new HelixException(HelixErrorKind.InvalidConfiguration, $"OCR script '{script}' is not enabled for this invocation.");
 

@@ -51,6 +51,7 @@ public class ImageTests
         using var server = new FakeVisionServer();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.PrimaryVision = server.Endpoint();
         using var stream = new MemoryStream(ImageFixtures.Tiff(compression, 3));
         var result = await new HelixExtractor().ExtractAsync(stream, config);
@@ -114,6 +115,7 @@ public class ImageTests
         using var server = new FakeVisionServer();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.MaxDegreeOfParallelism = 1;
         config.PrimaryVision = server.Endpoint();
         server.BeforeResponse = (number, _) =>

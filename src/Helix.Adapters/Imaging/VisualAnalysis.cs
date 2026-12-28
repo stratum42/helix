@@ -21,6 +21,17 @@ public static class VisualAnalysis
         ArgumentNullException.ThrowIfNull(runtime);
         ct.ThrowIfCancellationRequested();
 
+        if (OpenCvBridge.Available)
+        {
+            try
+            {
+                return OpenCvAnalysis.DetectRegions(color, tokens, runtime, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+            }
+        }
+
         var gray = GrayPlane.FromRaster(color, runtime.Kernels, runtime, ct);
         var sample = gray.Downsample(480);
         var scaleX = color.Width / (double)sample.Width;
@@ -70,6 +81,17 @@ public static class VisualAnalysis
         ArgumentNullException.ThrowIfNull(color);
         ArgumentNullException.ThrowIfNull(runtime);
         ct.ThrowIfCancellationRequested();
+
+        if (OpenCvBridge.Available)
+        {
+            try
+            {
+                return OpenCvAnalysis.DetectLines(color, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+            }
+        }
 
         var gray = GrayPlane.FromRaster(color, runtime.Kernels, runtime, ct);
         var horizontal = new List<BoundingBox>();
@@ -316,6 +338,9 @@ public static class VisualAnalysis
 
         return null;
     }
+
+    internal static ElementType ClassifyRegion(Raster color, BoundingBox bounds, ImmutableArray<RecognizedToken> tokens, ExecutionRuntime runtime, CancellationToken ct) =>
+        Classify(color, bounds, tokens, runtime, ct);
 
     private static ElementType Classify(Raster color, BoundingBox bounds, ImmutableArray<RecognizedToken> tokens, ExecutionRuntime runtime, CancellationToken ct)
     {

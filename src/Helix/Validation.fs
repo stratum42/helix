@@ -145,8 +145,8 @@ module Validation =
              && c.SecondaryDisagreementThreshold <= 1.0)
             "Disagreement threshold must be between 0 and 1."
         require (c.MinimumNativeTextLength >= 0) "Minimum native text length cannot be negative."
-        if c.TesseractEnabled then
-            require (not (String.IsNullOrWhiteSpace c.TessDataPath)) "Tesseract is enabled but the tessdata directory is missing."
+        if not (String.IsNullOrWhiteSpace c.TessDataPath) then
+            require (System.IO.Directory.Exists c.TessDataPath) "Tesseract tessdata directory is missing."
         let masks = copy c.InkColors
         for mask in masks do
             require (not (Geometry.isNull mask)) "Ink color masks cannot contain null."

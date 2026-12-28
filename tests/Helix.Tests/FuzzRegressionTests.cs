@@ -21,6 +21,7 @@ public class FuzzRegressionTests
         var extractor = new HelixExtractor();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.MaxDegreeOfParallelism = 1;
 
         for (var i = 0; i < 40; i++)
@@ -43,6 +44,7 @@ public class FuzzRegressionTests
         using var server = new FakeVisionServer();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.Languages = ["en"];
         config.DetectHandwriting = false;
         config.PrimaryVision = server.Endpoint();

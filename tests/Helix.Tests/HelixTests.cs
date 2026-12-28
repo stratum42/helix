@@ -117,6 +117,7 @@ public class HelixTests
         var extractor = new HelixExtractor();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         var pages = new[] { new PageImage { PageNumber = 1, Bytes = FixtureFactory.TextPng(), MediaType = "image/png" } };
         var result = await extractor.ExtractAsync(pages, config);
         Assert.False(result.Succeeded);
@@ -130,6 +131,7 @@ public class HelixTests
         var extractor = new HelixExtractor();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.PrimaryVision = new VisionEndpoint
         {
             BaseUrl = server.BaseUrl,
@@ -154,6 +156,7 @@ public class HelixTests
         var extractor = new HelixExtractor();
         var config = HelixConfiguration.Default;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.PrimaryVision = new VisionEndpoint
         {
             BaseUrl = server.BaseUrl,

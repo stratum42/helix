@@ -5,7 +5,7 @@ using Helix.Adapters.Runtime;
 
 namespace Helix.Adapters.Imaging;
 
-public sealed record PreparedPage(Raster Color, Raster Ocr, Transform ToPage, ImmutableArray<string> Steps) : IDisposable
+public sealed record PreparedPage(Raster Color, Raster Ocr, Transform ToPage, ImmutableArray<string> Steps, ImageProfile Profile) : IDisposable
 {
     public void Dispose()
     {
@@ -52,8 +52,10 @@ public sealed class ImagePreprocessor : IImagePreprocessor
             }
 
             ocr = BuildOcr(color, profile, prepared.Steps, ct);
+            if (OpenCvBridge.Available && !prepared.Steps.Contains("opencv"))
+                prepared.Steps.Add("opencv");
             var toPage = prepared.ToSource.Then(page.ToPage);
-            return new PreparedPage(color, ocr, toPage, [.. prepared.Steps]);
+            return new PreparedPage(color, ocr, toPage, [.. prepared.Steps], profile);
         }
         catch
         {
@@ -215,6 +217,17 @@ public sealed class ImagePreprocessor : IImagePreprocessor
 
     private Raster BuildOcr(Raster color, ImageProfile profile, List<string> steps, CancellationToken ct)
     {
+        if (OpenCvBridge.Available)
+        {
+            try
+            {
+                return OpenCvAnalysis.Enhance(color, profile, steps, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+            }
+        }
+
         GrayPlane gray;
         if (profile == ImageProfile.Photo)
         {

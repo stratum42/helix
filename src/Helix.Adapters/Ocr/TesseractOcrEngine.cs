@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Helix;
 using Helix.Adapters.Contracts;
@@ -11,33 +12,38 @@ internal sealed class TesseractOcrEngine : IOcrEngine
 {
     private readonly string _tessDataPath;
     private readonly string _language;
-    private readonly Lazy<TesseractEngine> _engine;
+    private readonly ConcurrentBag<TesseractEngine> _idle = [];
+    private readonly SemaphoreSlim _slots;
     private readonly object _gate = new();
+    private readonly List<TesseractEngine> _created = [];
     private bool _disposed;
 
-    public TesseractOcrEngine(HelixConfiguration config)
+    public TesseractOcrEngine(HelixConfiguration config, string tessDataPath, string language)
     {
-        if (string.IsNullOrWhiteSpace(config.TessDataPath) || !Directory.Exists(config.TessDataPath))
-            throw new HelixException(HelixErrorKind.InvalidConfiguration, "Tesseract is enabled but the tessdata directory is missing.");
-        _tessDataPath = config.TessDataPath;
-        _language = string.IsNullOrWhiteSpace(config.TesseractLanguage) ? "eng" : config.TesseractLanguage;
-        _engine = new Lazy<TesseractEngine>(Load, LazyThreadSafetyMode.ExecutionAndPublication);
+        _tessDataPath = tessDataPath;
+        _language = language;
+        _slots = new SemaphoreSlim(Math.Max(1, config.MaxDegreeOfParallelism));
+        if (!TesseractNative.Ensure())
+            throw new HelixException(HelixErrorKind.InvalidConfiguration, "Tesseract native library could not be loaded.");
     }
 
     public string Name => "tesseract";
 
-    public OcrHypothesis Recognize(Raster image, OcrScript script, CancellationToken cancellationToken)
+    public OcrHypothesis Recognize(Raster image, OcrScript script, ImageProfile profile, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         _ = script;
 
         var png = EncodePng(image);
-        lock (_gate)
+        _slots.Wait(cancellationToken);
+        TesseractEngine? engine = null;
+        try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            engine = Rent();
+            engine.DefaultPageSegMode = profile == ImageProfile.Screenshot ? PageSegMode.SparseText : PageSegMode.Auto;
             using var pix = Pix.LoadFromMemory(png);
-            using var page = _engine.Value.Process(pix);
+            using var page = engine.Process(pix);
             using var iterator = page.GetIterator();
             var tokens = new List<RecognizedToken>();
             iterator.Begin();
@@ -59,6 +65,12 @@ internal sealed class TesseractOcrEngine : IOcrEngine
 
             return new OcrHypothesis("tesseract", "standard", [.. tokens], []);
         }
+        finally
+        {
+            if (engine is not null)
+                _idle.Add(engine);
+            _slots.Release();
+        }
     }
 
     public void Dispose()
@@ -68,15 +80,24 @@ internal sealed class TesseractOcrEngine : IOcrEngine
             if (_disposed)
                 return;
             _disposed = true;
-            if (_engine.IsValueCreated)
-                _engine.Value.Dispose();
+            foreach (var engine in _created)
+                engine.Dispose();
+            _created.Clear();
+            _slots.Dispose();
         }
     }
 
-    private TesseractEngine Load()
+    private TesseractEngine Rent()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        return new TesseractEngine(_tessDataPath, _language, EngineMode.Default);
+        if (_idle.TryTake(out var engine))
+            return engine;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            engine = new TesseractEngine(_tessDataPath, _language, EngineMode.Default);
+            _created.Add(engine);
+            return engine;
+        }
     }
 
     private static byte[] EncodePng(Raster image)

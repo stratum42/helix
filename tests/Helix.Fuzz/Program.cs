@@ -158,6 +158,7 @@ internal static class Program
         var config = HelixConfiguration.Default;
         config.MaxDegreeOfParallelism = 1;
         config.ProgrammaticOcrEnabled = false;
+        config.TesseractEnabled = false;
         config.Languages = ["en"];
         config.DetectHandwriting = false;
         config.MaxPagePixels = 1_000_000;

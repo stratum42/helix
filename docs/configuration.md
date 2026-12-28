@@ -99,7 +99,7 @@ Durations use the invariant TimeSpan form: `00:01:00` for one minute, `00:00:00.
 | `resilience` | `Resilience` |
 | `limits` | `Limits` |
 | `rasterizationDpi`, `maxPagePixels`, `maxPages` | Page raster and size limits |
-| `programmaticOcrEnabled`, `tesseractEnabled`, `tessDataPath`, `tesseractLanguage` | OCR |
+| `programmaticOcrEnabled`, `tesseractEnabled`, `tessDataPath`, `tesseractLanguage` | OCR. Tesseract is enabled by default and resolves tessdata automatically when `tessDataPath` is omitted. `tesseractLanguage` is used only when `languages` is empty. |
 | `languages`, `additionalVocabulary` | Language selection |
 | `maxDegreeOfParallelism`, `maxMemoryBytes` | CPU and memory budgets |
 | `generateLexemes`, `generateTrigrams` | Local retrieval records |

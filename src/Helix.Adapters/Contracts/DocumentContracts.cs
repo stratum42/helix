@@ -121,7 +121,7 @@ public sealed record OcrHypothesis(string Engine, string Variant, ImmutableArray
 public interface IOcrEngine : IDisposable
 {
     string Name { get; }
-    OcrHypothesis Recognize(Runtime.Raster image, OcrScript script, CancellationToken cancellationToken);
+    OcrHypothesis Recognize(Runtime.Raster image, OcrScript script, ImageProfile profile, CancellationToken cancellationToken);
 }
 
 public enum VisionRequestKind

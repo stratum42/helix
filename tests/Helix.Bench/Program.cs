@@ -31,6 +31,7 @@ foreach (var parallelism in new[] { 1, Math.Max(1, Environment.ProcessorCount) }
     using var server = new BenchVisionServer();
     var extraction = HelixConfiguration.Default;
     extraction.ProgrammaticOcrEnabled = false;
+    extraction.TesseractEnabled = false;
     extraction.Languages = ["en"];
     extraction.DetectHandwriting = false;
     extraction.MaxDegreeOfParallelism = parallelism;
