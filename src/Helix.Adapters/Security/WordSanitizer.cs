@@ -80,6 +80,10 @@ public static class WordSanitizer
         {
             throw new HelixException(HelixErrorKind.ContentDisarmRejection, "Word document could not be sanitized.", ex);
         }
+        catch (System.Xml.XmlException ex)
+        {
+            throw new HelixException(HelixErrorKind.ContentDisarmRejection, "Word document could not be sanitized.", ex);
+        }
     }
 
     private static void RemoveActiveParts(OpenXmlPartContainer container, CancellationToken cancellationToken)

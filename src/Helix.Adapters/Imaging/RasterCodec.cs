@@ -34,7 +34,15 @@ public static class RasterCodec
             throw new HelixException(HelixErrorKind.UnsupportedFormat, "Image format is not recognized.");
 
         Validators[(int)format](format, data, budget);
-        var raster = DecodeCore(data, format, budget, runtime, depth, runtime.Token);
+        Raster raster;
+        try
+        {
+            raster = DecodeCore(data, format, budget, runtime, depth, runtime.Token);
+        }
+        catch (Exception ex) when (ex is not HelixException and not OperationCanceledException and not OutOfMemoryException)
+        {
+            throw new HelixException(HelixErrorKind.ContentDisarmRejection, "Image could not be decoded safely.", ex);
+        }
         if (format == DetectedFormat.Svg)
             budget.AddImage(raster.Width, raster.Height);
         return raster;

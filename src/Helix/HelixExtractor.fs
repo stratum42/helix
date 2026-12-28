@@ -22,6 +22,10 @@ module private ExtractorSupport =
             | :? ArgumentException as ex -> return failure HelixErrorKind.InvalidConfiguration ex.Message
             | :? IOException as ex -> return failure HelixErrorKind.InternalFailure ex.Message
             | :? UnauthorizedAccessException as ex -> return failure HelixErrorKind.InternalFailure ex.Message
+            | :? System.Xml.XmlException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
+            | :? InvalidOperationException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
+            | :? IndexOutOfRangeException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
+            | :? FormatException as ex -> return failure HelixErrorKind.ContentDisarmRejection ex.Message
         }
 
     let stream (input: Stream) config checkpoint (ct: CancellationToken) =

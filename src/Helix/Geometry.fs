@@ -32,7 +32,12 @@ module Geometry =
         let x, y = center inner
         x >= outer.X && x <= outer.Right && y >= outer.Y && y <= outer.Bottom
 
+    let finite (b: BoundingBox) =
+        Double.IsFinite b.X && Double.IsFinite b.Y && Double.IsFinite b.Width && Double.IsFinite b.Height
+        && b.Width >= 0.0 && b.Height >= 0.0
+
     let clamp (width: float) (height: float) (b: BoundingBox) =
+        let b = if finite b then b else BoundingBox.Empty
         let l = Math.Clamp(b.X, 0.0, width)
         let t = Math.Clamp(b.Y, 0.0, height)
         let r = Math.Clamp(b.Right, l, width)

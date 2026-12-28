@@ -49,8 +49,15 @@ internal static class TiffDecoder
         var width = header.Width;
         var height = header.Height;
         var rasterBuffer = new int[checked(width * height)];
-        if (!tiff.ReadRGBAImageOriented(width, height, rasterBuffer, BitMiracle.LibTiff.Classic.Orientation.TOPLEFT, true))
-            throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF page could not be decoded.");
+        try
+        {
+            if (!tiff.ReadRGBAImageOriented(width, height, rasterBuffer, BitMiracle.LibTiff.Classic.Orientation.TOPLEFT, true))
+                throw new HelixException(HelixErrorKind.UnsupportedFormat, "TIFF page could not be decoded.");
+        }
+        catch (Exception ex) when (ex is OverflowException or ArgumentException or InvalidOperationException)
+        {
+            throw new HelixException(HelixErrorKind.ContentDisarmRejection, "TIFF page could not be decoded.", ex);
+        }
 
         var raster = Raster.Create(pool, width, height, false);
         try

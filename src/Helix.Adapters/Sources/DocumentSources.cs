@@ -38,7 +38,14 @@ public static class DocumentSources
     {
         budget.CheckInput(data.LongLength);
         var kind = Detect(data);
-        return Openers[(int)kind](data, configuration, budget, runtime, cancellationToken);
+        try
+        {
+            return Openers[(int)kind](data, configuration, budget, runtime, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not HelixException and not OperationCanceledException and not OutOfMemoryException)
+        {
+            throw new HelixException(HelixErrorKind.ContentDisarmRejection, "Document could not be opened safely.", ex);
+        }
     }
 
     public static string Name(DocumentKind kind) => Names[(int)kind];

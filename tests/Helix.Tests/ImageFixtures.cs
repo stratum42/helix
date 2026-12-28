@@ -44,7 +44,7 @@ internal static class ImageFixtures
     public static byte[] Tiff(Compression compression = Compression.LZW, int pages = 2)
     {
         using var stream = new MemoryStream();
-        using (var tiff = Tiff.ClientOpen("fixture", "w", stream, new FixtureTiffStream()))
+        using (var tiff = BitMiracle.LibTiff.Classic.Tiff.ClientOpen("fixture", "w", stream, new FixtureTiffStream()))
         {
             for (var page = 0; page < pages; page++)
             {

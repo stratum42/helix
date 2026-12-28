@@ -3,7 +3,7 @@ Helix offline dictionaries
 
 These compressed word lists are bundled for offline lookup. Helix does not download dictionaries at runtime.
 
-Words were Unicode-normalized to NFC, lowercased without stripping diacritics, filtered to alphabetic tokens, and capped at 160,000 entries per language.
+Words were Unicode-normalized to NFC, lowercased without stripping diacritics, and filtered to alphabetic tokens. Frequency-ordered lists keep the first 160,000 entries. Expanded Hunspell lists keep up to 400,000 shorter forms so later letters of the alphabet are not dropped.
 
 Sources
 -------

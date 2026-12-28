@@ -1,6 +1,6 @@
 # Helix
 
-Helix is a multiplatform .NET library for extracting structured content from Word (`.docx`) and PDF documents. It prefers a usable native text layer, falls back to rasterization and programmatic OCR, and can call a caller-supplied OpenAI-compatible vision endpoint. Every successful call returns an immutable document with reading order, bounding boxes, confidence, and provenance. Failures return one typed error. Helix does not host models, persist results, or call a default cloud model provider.
+Helix is a multiplatform .NET library for extracting structured content from Word (`.docx`), PDF, JPEG, PNG, TIFF, and SVG documents. It prefers a usable native text layer, falls back to rasterization and programmatic OCR, and can call a caller-supplied OpenAI-compatible vision endpoint. Every successful call returns an immutable document with reading order, bounding boxes, confidence, and provenance. Failures return one typed error. Helix does not host models, persist results, or call a default cloud model provider.
 
 ## Requirements
 
@@ -37,7 +37,7 @@ config.PrimaryVision = new VisionEndpoint
     RetryLimit = 2
 };
 
-var result = await extractor.ExtractAsync("invoice.pdf", config);
+var result = await extractor.ExtractAsync("scan.jpg", config);
 if (!result.Succeeded)
 {
     Console.WriteLine($"{result.Error.Kind}: {result.Error.Message}");
@@ -47,30 +47,36 @@ if (!result.Succeeded)
 foreach (var page in result.Document.Pages)
 {
     foreach (var block in page.Blocks)
-    {
-        Console.WriteLine($"{block.ReadingOrder}: {block.Kind} {block.Text}");
-    }
+        Console.WriteLine($"{block.Id}: {block.Type} {block.Text}");
 }
 ```
 
-The primary vision endpoint is required only when a page needs recognition or figure interpretation. Born-digital pages with a reliable text layer do not call it. A secondary endpoint is optional and is used only when the primary result looks uncertain. Each endpoint has its own image size and format settings.
+The primary vision endpoint is required when a page needs recognition or figure interpretation. Born-digital Word and PDF pages, and SVG pages with native text, do not call it unless figure interpretation is requested. A secondary endpoint is optional and is used only when the primary result looks uncertain. Each endpoint has its own image size and format settings.
 
-`ExtractResumableAsync` accepts a caller-held checkpoint. Helix does not write checkpoints to disk. If processing stops after some pages finish, the error includes a checkpoint that can be passed back.
+`ImageProfile` selects photograph or screenshot preprocessing. `Auto` classifies each page. `Languages` accepts BCP 47 codes for the 24 official EU languages. When omitted, Helix infers the language of each line from the bundled dictionaries.
+
+Handwriting detection runs automatically. `ContainsHandwriting` forces the handwriting path for the whole document. Handwritten regions are recognized with RGB channel masks and dictionary disambiguation.
+
+`ExtractResumableAsync` accepts a caller-held checkpoint. Helix does not write checkpoints to disk. If processing stops after some pages finish, the error includes a checkpoint that can be passed back. A checkpoint is rejected when the document or configuration does not match.
 
 ## Sample CLI
 
 ```bash
 dotnet run --project src/Helix.Cli -- invoice.pdf
-dotnet run --project src/Helix.Cli -- scan.pdf --vision-url https://vision.example.internal/v1 --vision-model document-vision --vision-key "$HELIX_VISION_KEY"
+dotnet run --project src/Helix.Cli -- photo.jpg --profile photo --vision-url https://vision.example.internal/v1 --vision-model document-vision --vision-key "$HELIX_VISION_KEY" --json
 ```
 
 ## What Helix does
 
-- Rejects zip bombs and PDF expansion attacks with streaming limit checks
-- Disarms Word macros, ActiveX, and external relationships, and removes PDF JavaScript and launch actions
-- Extracts Word and PDF text, tables, form fields, and embedded images
-- Rasterizes PDF pages with a PDFium-free Skia renderer
-- Runs PP-OCRv6 programmatic OCR, with optional Tesseract
+- Rejects zip bombs, PDF expansion attacks, and oversized images with streaming limit checks
+- Disarms Word macros, ActiveX, and external relationships, removes PDF JavaScript and launch actions, and sanitizes SVG
+- Extracts headings, lists, nested tables, forms, charts, diagrams, and embedded images
+- Rasterizes PDF pages and decodes JPEG, PNG, multi-page TIFF, and SVG
+- Runs PP-OCRv6 programmatic OCR, with PP-OCRv5 models for Greek and Bulgarian, and optional Tesseract
 - Fuses native, OCR, and vision hypotheses using documented preference rules
 
+See [docs/execution.md](docs/execution.md) for the execution model and [docs/vision-contract-v2.md](docs/vision-contract-v2.md) for the vision response contract.
+
 Tesseract is optional. Enable it only when `TessDataPath` points at language data and the platform native runtime is available.
+
+Dictionary sources and licenses are listed in `src/Helix.Adapters/Dictionaries/NOTICE.txt`.

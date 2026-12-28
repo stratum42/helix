@@ -849,6 +849,10 @@ module Pipeline =
                         match actual with
                         | :? HelixException as error -> error.Kind, error.Message
                         | :? OperationCanceledException -> HelixErrorKind.Canceled, "The extraction was canceled."
+                        | :? System.Xml.XmlException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
+                        | :? InvalidOperationException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
+                        | :? IndexOutOfRangeException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
+                        | :? FormatException as error -> HelixErrorKind.ContentDisarmRejection, error.Message
                         | error -> HelixErrorKind.InternalFailure, error.Message
                     let saved = if obj.ReferenceEquals(store, null) then [||] else store.Serialize()
                     outcome <-

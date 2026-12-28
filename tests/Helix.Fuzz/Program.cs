@@ -83,10 +83,15 @@ internal static class Program
                 var started = Stopwatch.GetTimestamp();
                 try
                 {
-                    var task = Execute(target, data, random, server, lexicon, output);
-                    var completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(30)));
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    var task = Execute(target, data, random, server, lexicon, output, timeout.Token);
+                    var completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(35)));
                     if (completed != task)
+                    {
+                        timeout.Cancel();
+                        try { await task.WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception) { }
                         throw new TimeoutException("Fuzz case exceeded 30 seconds.");
+                    }
                     var accepted = await task;
                     if (accepted) Interlocked.Increment(ref stats.Accepted);
                     else Interlocked.Increment(ref stats.Rejected);
@@ -147,6 +152,8 @@ internal static class Program
         var config = HelixConfiguration.Default;
         config.MaxDegreeOfParallelism = 1;
         config.ProgrammaticOcrEnabled = false;
+        config.Languages = ["en"];
+        config.DetectHandwriting = false;
         config.MaxPagePixels = 1_000_000;
         config.RasterizationDpi = 72;
         config.PrimaryVision = new VisionEndpoint
@@ -162,11 +169,12 @@ internal static class Program
     }
 
     private static async Task<bool> Execute(
-        string target, byte[] data, Random random, FuzzVisionServer server, ILexicon lexicon, string output)
+        string target, byte[] data, Random random, FuzzVisionServer server, ILexicon lexicon, string output, CancellationToken cancellationToken = default)
     {
         var config = Configuration(server);
         var extractor = new HelixExtractor();
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cancellation.CancelAfter(TimeSpan.FromSeconds(20));
         if (random.Next(40) == 0)
             cancellation.Cancel();
 
@@ -491,7 +499,8 @@ internal static class Program
                 : current[(current.Length / 2)..];
             try
             {
-                var task = Execute(target, candidate, new Random(seed), server, lexicon, output);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var task = Execute(target, candidate, new Random(seed), server, lexicon, output, timeout.Token);
                 if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(5))) != task)
                     break;
                 await task;

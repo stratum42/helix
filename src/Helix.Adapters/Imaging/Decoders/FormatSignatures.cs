@@ -87,9 +87,9 @@ internal static class FormatSignatures
             }
             if (StartsWith(text, i, "<!DOCTYPE") || StartsWith(text, i, "<!doctype"))
             {
-                var end = text.IndexOf('>', i);
+                var end = SkipDoctype(text, i);
                 if (end < 0) return false;
-                i = end + 1;
+                i = end;
                 continue;
             }
             return StartsWith(text, i, "<svg") || StartsWith(text, i, "<SVG");
@@ -107,6 +107,26 @@ internal static class FormatSignatures
         if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
             span = span[3..];
         return System.Text.Encoding.UTF8.GetString(span);
+    }
+
+    private static int SkipDoctype(string text, int start)
+    {
+        var depth = 0;
+        var quote = '\0';
+        for (var i = start; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (quote != '\0')
+            {
+                if (ch == quote) quote = '\0';
+                continue;
+            }
+            if (ch is '"' or '\'') quote = ch;
+            else if (ch == '[') depth++;
+            else if (ch == ']') depth = Math.Max(0, depth - 1);
+            else if (ch == '>' && depth == 0) return i + 1;
+        }
+        return -1;
     }
 
     private static void SkipWhitespace(string text, ref int i)

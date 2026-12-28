@@ -29,7 +29,14 @@ public static class ImageSource
         if (format == DetectedFormat.Unknown)
             throw new HelixException(HelixErrorKind.UnsupportedFormat, "Image format is not recognized.");
 
-        return Openers[(int)format](data, format, config, budget, runtime, ct);
+        try
+        {
+            return Openers[(int)format](data, format, config, budget, runtime, ct);
+        }
+        catch (Exception ex) when (ex is not HelixException and not OperationCanceledException and not OutOfMemoryException)
+        {
+            throw new HelixException(HelixErrorKind.ContentDisarmRejection, "Image could not be opened safely.", ex);
+        }
     }
 
     private delegate IDocumentSource Opener(

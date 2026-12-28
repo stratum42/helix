@@ -331,6 +331,8 @@ internal static class SvgDecoder
 
     private static Transform Rotate(SvgRotate rotate)
     {
+        if (!float.IsFinite(rotate.Angle) || !float.IsFinite(rotate.CenterX) || !float.IsFinite(rotate.CenterY))
+            return Transform.Identity;
         var radians = rotate.Angle * Math.PI / 180.0;
         var cos = Math.Cos(radians);
         var sin = Math.Sin(radians);
@@ -345,6 +347,9 @@ internal static class SvgDecoder
     {
         var p = matrix.Points;
         if (p is null || p.Count < 6) return Transform.Identity;
+        if (!float.IsFinite(p[0]) || !float.IsFinite(p[1]) || !float.IsFinite(p[2])
+            || !float.IsFinite(p[3]) || !float.IsFinite(p[4]) || !float.IsFinite(p[5]))
+            return Transform.Identity;
         return new Transform(p[0], p[2], p[4], p[1], p[3], p[5], 0, 0, 1);
     }
 
